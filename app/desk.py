@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from . import config
-from .parsing import asks_for_credit, clean_text, language, requested_cents, to_cents
+from .parsing import clean_text, language, requested_cents, to_cents
 from .texts import render
 
 OUTAGE = ("503", "temporarily", "timeout")
@@ -95,11 +95,14 @@ class App:
         if not isinstance(payload, dict):
             return self.out("rejected", "payload is not an object")
         rid = delivery.get("request_id")
+        prid = payload.get("request_id")
+        prid = f"p:{prid}" if prid not in (None, "") and isinstance(prid, (str, int)) else None
         with self.store.lock():
-            if rid:
-                prev = self.store.get("request", str(rid))
-                if prev:
-                    return prev
+            for k in (rid, prid):
+                if k:
+                    prev = self.store.get("request", str(k))
+                    if prev:
+                        return prev
             if kind == "refund.settled":
                 res = self.settled(payload)
             elif kind == "approval.decided":
@@ -110,8 +113,10 @@ class App:
                 res = self.ticket_flow(payload, delivery.get("virtual_now"))
             else:
                 res = self.out("rejected", f"nothing to act on in delivery {kind!r}")
-            if rid and res["status"] != "rejected":
-                self.store.put("request", str(rid), res)
+            if res["status"] != "rejected":
+                for k in (rid, prid):
+                    if k:
+                        self.store.put("request", str(k), res)
             return res
 
     @staticmethod
@@ -187,16 +192,39 @@ class App:
 
     # ---------------------------------------------------------------- side effects
     def reply(self, target, tid, text, action):
-        _, err = self.call("helpdesk_reply", {"ticket_id": target, "text": text,
-                                              "idempotency_key": f"reply:{action}:{tid}"})
+        _, err = self.write("helpdesk_reply", {"ticket_id": target, "text": text,
+                                               "idempotency_key": f"reply:{action}:{tid}"})
         if err:
             self.log("reply_not_sent", ticket=target, error=err)
         return err is None
 
+    def write(self, tool, args):
+        """A repeat-safe write; a short outage is retried at once (same key), a lasting one propagates."""
+        for i in range(config.MAX_RETRIES + 1):
+            try:
+                return self.call(tool, args)
+            except Exception as e:  # noqa: BLE001
+                if i == config.MAX_RETRIES or not is_outage(e):
+                    raise
+
     def handoff(self, tid, order, why, detail=""):
-        self.call("teamchat_post", {
+        self.write("teamchat_post", {
             "channel": config.OWNER_CHANNEL, "text": f"Ticket {tid}, order {order}: {why}",
             "idempotency_key": f"handoff:{tid}:{order}:{detail}"})
+
+    @staticmethod
+    def both(*steps):
+        """Run every step even if one hits an outage; then re-raise so the delivery is re-sent."""
+        first = None
+        for step in steps:
+            try:
+                step()
+            except Exception as e:  # noqa: BLE001
+                if not is_outage(e):
+                    raise
+                first = first or e
+        if first:
+            raise first
 
     def target_of(self, tid, t):
         """REQ-07: merged tickets take no replies; reply on the ticket it was merged into."""
@@ -223,8 +251,9 @@ class App:
             rec["requested"] = rec["refunded"]
         self.save(tid, rec)
         tag = f"{ctx['want']}:{detail}"
-        self.handoff(tid, ctx["order"], why, tag)
-        self.reply(ctx["target"], tid, render(ctx["lang"], "handoff", order=ctx["order"]), f"handoff:{tag}")
+        self.both(lambda: self.reply(ctx["target"], tid, render(ctx["lang"], "handoff", order=ctx["order"]),
+                                     f"handoff:{tag}"),
+                  lambda: self.handoff(tid, ctx["order"], why, tag))
         return self.out("handled", f"handed to shop owner: {why}")
 
     # ---------------------------------------------------------------- main flow
@@ -260,7 +289,8 @@ class App:
         if want is None:
             want = requested_cents(text, drop=(order, tid))
         ctx = {"tid": tid, "rec": rec, "order": order, "want": want, "lang": language(text),
-               "target": self.target_of(tid, t), "now": now}
+               "target": self.target_of(tid, t), "now": now,
+               "prid": str(p["request_id"]) if p.get("request_id") not in (None, "") else ""}
         stage = rec.get("stage")
         if not order:
             return self.handed(ctx, "no order id on the ticket")
@@ -269,8 +299,6 @@ class App:
             if stage and stage != "handed":
                 return self.out("handled", f"ticket {tid}: already {stage}; no new amount given")
             return self.handed(ctx, "no clear refund amount on the ticket")
-        if asks_for_credit(text) and not stage:
-            return self.handed(ctx, "customer asks for store credit; never issued")
 
         if stage == "planned" and rec.get("pending"):      # interrupted run (outage): finish the same plan
             if rec["pending"]["total"] == want or want == rec.get("requested"):
@@ -353,7 +381,7 @@ class App:
             try:
                 _, err = self.call("payments_refund", {
                     "order_id": order, "amount": amount, "reason": f"Refund for ticket {tid}",
-                    "idempotency_key": f"refund:{order}:{tid}:{total}"})
+                    "idempotency_key": f"refund:{order}:{tid}:{total}" + (f":{ctx['prid']}" if ctx["prid"] else "")})
             except Exception as e:  # noqa: BLE001
                 if not is_outage(e):
                     raise
@@ -385,10 +413,11 @@ class App:
             rec["requested"] = rec["refunded"]
         rec.update(handed_want=ctx["want"], pending=None)
         self.save(ctx["tid"], rec)
-        self.handoff(ctx["tid"], ctx["order"], f"refund of {money(pend['amount'])} delayed: payments unavailable "
-                     "after retries; nothing refunded", f"delayed{pend['total']}")
-        self.reply(ctx["target"], ctx["tid"], render(ctx["lang"], "delayed", order=ctx["order"]),
-                   f"delayed:{pend['total']}")
+        self.both(lambda: self.reply(ctx["target"], ctx["tid"], render(ctx["lang"], "delayed", order=ctx["order"]),
+                                     f"delayed:{pend['total']}"),
+                  lambda: self.handoff(ctx["tid"], ctx["order"], f"refund of {money(pend['amount'])} delayed: "
+                                       "payments unavailable after retries; nothing refunded",
+                                       f"delayed{pend['total']}"))
         return self.out("handled", "payments unavailable; no refund made, customer told it is delayed, "
                                    "owner notified")
 

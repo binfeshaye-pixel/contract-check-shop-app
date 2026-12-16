@@ -177,12 +177,38 @@ class Requirements(Base):
         self.assertEqual(len(self.world.w("teamchat_post")), 1)
         self.assertEqual(len(self.world.w("helpdesk_reply")), 1)
 
-    def test_req05_credit_request_goes_to_person_never_credit(self):
-        self.world.add("t1", "o1", "I want store credit of $10.00")
+    def test_req05_credit_request_is_refunded_to_card_never_credit(self):
+        self.world.add("t1", "o1", "Please give me 20.00 back, store credit is fine if easier.")
         self.refund()
-        self.no_money_moved()
+        self.assertEqual([a["amount"] for a in self.world.w("payments_refund")], [2000])
         self.assertNotIn("payments_issue_credit", {c[0] for c in self.world.calls})
+        self.assertIn("card", self.world.w("helpdesk_reply")[0]["text"])
+
+    def test_resent_payload_request_under_new_delivery_id_is_ignored(self):
+        self.world.add("t1", "o1", "Please refund 20.00. Update: make it 30.00 in total.")
+        self.refund(request_id="A", amount=2000)
+        self.refund(request_id="B", amount=3000)
+        before = list(self.world.writes)
+        self.refund(request_id="A", amount=2000)
+        self.assertEqual(self.world.writes, before)
+        self.assertEqual([a["amount"] for a in self.world.w("payments_refund")], [2000, 1000])
+        self.assertEqual(len(self.world.w("helpdesk_reply")), 2)
+
+    def test_handoff_reply_sent_even_if_chat_is_down(self):
+        self.world.add("t1", "o1", "refund 80.00")
+        orig = self.world.call
+        state = {"n": 1}
+
+        def flaky(tool, args):
+            if tool == "teamchat_post" and state["n"] > 0:
+                state["n"] -= 1
+                raise RuntimeError("503 temporarily unavailable")
+            return orig(tool, args)
+        self.world.call = flaky
+        self.refund(request_id="X")
         self.assertEqual(len(self.world.w("teamchat_post")), 1)
+        self.assertEqual(len(self.world.w("helpdesk_reply")), 1)
+        self.no_money_moved()
 
     def test_req06_same_request_id_twice(self):
         self.world.add("t1", "o1", "refund $20.00")
