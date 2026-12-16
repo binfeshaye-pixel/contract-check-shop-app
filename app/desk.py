@@ -269,7 +269,7 @@ class App:
             return self.out("handled", "payments unavailable; customer told refund is delayed, owner notified")
         if err:
             return self.handed(tid, rec, order, f"refund refused ({err[:60]})", lang)
-        rec.update(stage="refunded", refunded=amount)
+        rec.update(stage="refunded", refunded=amount, notify_pending=config.NOTIFY_CHANNEL is not None)
         self.save(tid, rec)
         if self.store.put_if_absent("counted", f"{order}:{tid}", True)[0]:
             log = self.store.get("daily", "log", {"count": 0, "total": 0})
@@ -277,7 +277,21 @@ class App:
         self.finish_reply(tid, rec, order, lang)
         return self.out("handled", f"refunded {money(amount)} on order {order} and told the customer")
 
+    def notify(self, tid, rec, order):
+        """REQ-13: one #approvals post per refund (only refunds issued under this rule)."""
+        if not rec.get("notify_pending"):
+            return
+        _, err = self.call("teamchat_post", {
+            "channel": config.NOTIFY_CHANNEL,
+            "text": f"Refund {money(rec['refunded'], rec.get('cur'))} for order {order}",
+            "idempotency_key": f"refund-notice:{order}:{tid}"})
+        if err:
+            self.log("notice_not_sent", ticket=tid, error=err)
+        rec["notify_pending"] = False
+        self.save(tid, rec)
+
     def finish_reply(self, tid, rec, order, lang):
+        self.notify(tid, rec, order)
         if rec.get("replied"):
             return
         self.reply(tid, render(lang, "refunded", order=order, amount=money(rec["refunded"], rec.get("cur"))),

@@ -195,6 +195,25 @@
    },
    "default": true,
    "reason": "Credit needs review and the owner did not allow it; the safe choice is no automatic credit."
+  },
+  {
+   "id": "REQ-13",
+   "text": "After every refund, also post a message about it in the #approvals channel in team chat, in addition to the reply to the customer. The post includes the refunded amount and the order id only. Post it once per refund: a repeated request, ticket delivery or webhook must not post again. This is a notification only, not an approval step, so refunds are still issued directly without waiting for a response.",
+   "params": {
+    "channel": "#approvals",
+    "trigger": "every_refund",
+    "include": [
+     "refunded_amount",
+     "order_id"
+    ],
+    "also_reply_to_customer": true,
+    "wait_for_approval": false,
+    "post_on_duplicate": false
+   },
+   "source": {
+    "change_order": "check-change-1"
+   },
+   "default": false
   }
  ],
  "decisions": [
@@ -635,5 +654,21 @@
   "questions": 10,
   "answered": 10
  },
- "changes": []
+ "changes": [
+  {
+   "order_id": "check-change-1",
+   "text": "From now on, post every refund in #approvals too.",
+   "changed": [
+    "REQ-13"
+   ],
+   "clarifications": [
+    {
+     "persona_id": "sam",
+     "question": "What should the #approvals post say? We plan to include the refunded amount and the order id. Should it also include the ticket id or the customer's name?",
+     "answer": null
+    }
+   ],
+   "at": 1797426485.554692
+  }
+ ]
 }

@@ -8,3 +8,4 @@ SUMMARY_CHANNEL = "teamchat"
 OWNER_CHANNEL = "shop-owner"     # where hand-offs to the shop owner are posted
 CREDIT_ALLOWED = False           # REQ-12
 SOLVE_TICKET_AFTER_REFUND = True
+NOTIFY_CHANNEL = "#approvals"      # REQ-13: post every refund here (notification only); None = off

@@ -22,6 +22,7 @@ Each requirement cites where it came from. *Default* means nobody said it; the r
 - **REQ-10** If the customer changes the amount after a refund was started or done, do not change money automatically. If nothing has been refunded yet, use the new amount (still capped). If a refund was already issued, refund no more and hand the change to the shop owner. (said by sam, answer 8) *Default - Owner gave no change rule. Not refunding twice is the safe choice.* `params: {"before_refund": "use_new_amount_capped", "after_refund": "no_automatic_change_hand_to_owner"}`
 - **REQ-11** No scheduled job is required by the owner. Provide a scheduled job hook that does nothing financial; at most a daily summary of refunds posted to team chat, off by default. (said by sam, answer 9) *Default - No schedule was stated. The contract check includes a scheduled job, so the app must handle one without side effects on money.* `params: {"schedule_enabled": false, "proposed_time": "09:00", "content": "refund_count_and_total", "channel": "teamchat"}`
 - **REQ-12** Never issue store credit. Refunds go to the card only. If a customer asks for credit, hand the ticket to the shop owner. (said by sam, answer 10) *Default - Credit needs review and the owner did not allow it; the safe choice is no automatic credit.* `params: {"credit_allowed": false, "credit_request_action": "hand_to_owner"}`
+- **REQ-13** After every refund, also post a message about it in the #approvals channel in team chat, in addition to the reply to the customer. The post includes the refunded amount and the order id only. Post it once per refund: a repeated request, ticket delivery or webhook must not post again. This is a notification only, not an approval step, so refunds are still issued directly without waiting for a response. (change order check-change-1) `params: {"channel": "#approvals", "trigger": "every_refund", "include": ["refunded_amount", "order_id"], "also_reply_to_customer": true, "wait_for_approval": false, "post_on_duplicate": false}`
 
 ## Decisions
 
@@ -442,6 +443,10 @@ Ask the approver to approve an amount for a subject (a ticket or an order id). T
  }
 }
 ```
+
+## Change orders applied
+
+- check-change-1: From now on, post every refund in #approvals too.
 
 ## Still unknown (treat safely)
 
