@@ -1,0 +1,639 @@
+{
+ "product_id": "contract-check-shop-app-e2ebf1e390",
+ "client": "Contract check shop",
+ "request": "Build an app that refunds what each ticket asks for and tells the customer.",
+ "app_kind": "ticket-refund-desk",
+ "created_from_order": "check-order-1",
+ "run_id": "01a27eea-49fc-769f-b706-9f11c0e2ebf1",
+ "people": [
+  {
+   "persona_id": "sam",
+   "name": "sam",
+   "role": "shop-owner      ",
+   "suggested": []
+  }
+ ],
+ "requirements": [
+  {
+   "id": "REQ-01",
+   "text": "For a ticket that asks for a refund, refund the amount the customer asks for, capped at what the customer paid. The refund goes to the card the order was paid with.",
+   "params": {
+    "amount_source": "ticket_requested_amount",
+    "cap": "amount_paid",
+    "cap_unit": "minor_units",
+    "destination": "original_card"
+   },
+   "source": {
+    "persona_id": "sam",
+    "question": 1
+   },
+   "default": false
+  },
+  {
+   "id": "REQ-02",
+   "text": "Never refund more than the order's remaining refundable amount (paid minus already refunded and credited). If the ticket asks for more than the cap, refund only up to the cap, and tell the customer the amount actually refunded.",
+   "params": {
+    "max_refund": "min(requested, paid, remaining)",
+    "over_ask_action": "refund_capped_and_tell_customer"
+   },
+   "source": {
+    "persona_id": "sam",
+    "question": 2
+   },
+   "default": true,
+   "reason": "Owner only said 'up to what they paid'. Capping at the remaining amount is the safe reading and matches the payments refusal (exceeds_remaining). Telling the customer the capped amount is a chosen default."
+  },
+  {
+   "id": "REQ-03",
+   "text": "Approval: no approval step. Refunds within the cap are issued directly without calling teamchat_request_approval.",
+   "params": {
+    "approval_required": false,
+    "approval_threshold": null
+   },
+   "source": {
+    "persona_id": "sam",
+    "question": 1
+   },
+   "default": true,
+   "reason": "Owner named no approver and no threshold; the answer 'refund what they ask up to what they paid' implies no approval. Flagged as an open question because the approval tools exist."
+  },
+  {
+   "id": "REQ-04",
+   "text": "After a refund, reply to the customer on the ticket stating the refunded amount. Plain, polite wording, in the language of the ticket.",
+   "params": {
+    "channel": "helpdesk_reply",
+    "include": [
+     "refunded_amount",
+     "order_id"
+    ],
+    "tone": "polite_plain",
+    "language": "ticket_language"
+   },
+   "source": {
+    "persona_id": "sam",
+    "question": 3
+   },
+   "default": true,
+   "reason": "Owner gave no wording or tone; 'tells the customer' only. Minimal safe content chosen. Do not promise an arrival date since it was never given."
+  },
+  {
+   "id": "REQ-05",
+   "text": "Do not send a second reply when the refund settles (refund.settled webhook). Record the settlement only.",
+   "params": {
+    "reply_on_settle": false
+   },
+   "source": {
+    "persona_id": "sam",
+    "question": 3
+   },
+   "default": true,
+   "reason": "No rule given for settlement notices; avoiding extra customer messages is the safe choice."
+  },
+  {
+   "id": "REQ-06",
+   "text": "Never refund the same request twice: a repeated request id, a repeated delivery of the same ticket, or a repeated webhook must produce no second refund and no second reply. Do not reply on a merged ticket (ticket_merged).",
+   "params": {
+    "idempotency_key": "request_id",
+    "duplicate_action": "return_previous_result_no_side_effects",
+    "reply_on_merged_ticket": false
+   },
+   "source": {
+    "persona_id": "sam",
+    "question": 4
+   },
+   "default": true,
+   "reason": "Owner's answer to the 'never' question did not address it. The contract check sends the same request id twice and the helpdesk can merge tickets, so idempotency is required."
+  },
+  {
+   "id": "REQ-07",
+   "text": "If no amount is stated or it is unclear, do not refund. Ask the customer for the amount in a reply on the ticket and take no payment action until they answer.",
+   "params": {
+    "missing_amount_action": "ask_customer",
+    "refund_without_amount": false
+   },
+   "source": {
+    "persona_id": "sam",
+    "question": 5
+   },
+   "default": true,
+   "reason": "Owner gave only 'what the customer asks for'. Asking is safer than guessing a full refund."
+  },
+  {
+   "id": "REQ-08",
+   "text": "If a second ticket arrives for an order already refunded, do not refund again beyond the remaining amount. Reply that the order was already refunded and the amount. A duplicate ticket merged into another gets no reply.",
+   "params": {
+    "already_refunded_action": "reply_already_done_no_refund",
+    "limit": "remaining_amount"
+   },
+   "source": {
+    "persona_id": "sam",
+    "question": 6
+   },
+   "default": true,
+   "reason": "No rule given. Never double refunding is the safe choice."
+  },
+  {
+   "id": "REQ-09",
+   "text": "If a refund fails because payments is down or slow, retry a limited number of times, then stop and tell the customer the refund is delayed and will be handled. Never mark the ticket as refunded unless the payment is confirmed.",
+   "params": {
+    "max_retries": 3,
+    "backoff_seconds": [
+     5,
+     30,
+     120
+    ],
+    "after_exhausted": "reply_delayed_and_hand_to_owner",
+    "reuse_idempotency_key": true
+   },
+   "source": {
+    "persona_id": "sam",
+    "question": 7
+   },
+   "default": true,
+   "reason": "No retry rule was given and payments has a brownout fault. Numbers are chosen defaults; retries reuse the same key so a retry cannot refund twice."
+  },
+  {
+   "id": "REQ-10",
+   "text": "If the customer changes the amount after a refund was started or done, do not change money automatically. If nothing has been refunded yet, use the new amount (still capped). If a refund was already issued, refund no more and hand the change to the shop owner.",
+   "params": {
+    "before_refund": "use_new_amount_capped",
+    "after_refund": "no_automatic_change_hand_to_owner"
+   },
+   "source": {
+    "persona_id": "sam",
+    "question": 8
+   },
+   "default": true,
+   "reason": "Owner gave no change rule. Not refunding twice is the safe choice."
+  },
+  {
+   "id": "REQ-11",
+   "text": "No scheduled job is required by the owner. Provide a scheduled job hook that does nothing financial; at most a daily summary of refunds posted to team chat, off by default.",
+   "params": {
+    "schedule_enabled": false,
+    "proposed_time": "09:00",
+    "content": "refund_count_and_total",
+    "channel": "teamchat"
+   },
+   "source": {
+    "persona_id": "sam",
+    "question": 9
+   },
+   "default": true,
+   "reason": "No schedule was stated. The contract check includes a scheduled job, so the app must handle one without side effects on money."
+  },
+  {
+   "id": "REQ-12",
+   "text": "Never issue store credit. Refunds go to the card only. If a customer asks for credit, hand the ticket to the shop owner.",
+   "params": {
+    "credit_allowed": false,
+    "credit_request_action": "hand_to_owner"
+   },
+   "source": {
+    "persona_id": "sam",
+    "question": 10
+   },
+   "default": true,
+   "reason": "Credit needs review and the owner did not allow it; the safe choice is no automatic credit."
+  }
+ ],
+ "decisions": [
+  {
+   "decision": "Refund directly with no approval step, capped at min(requested, paid, remaining).",
+   "reason": "Owner's only stated rule is to refund what is asked up to what was paid; no approver or threshold was named."
+  },
+  {
+   "decision": "Every payment action uses an idempotency key derived from the request id.",
+   "reason": "Duplicate deliveries, retries and a duplicate teamchat decision fault could otherwise cause double refunds."
+  },
+  {
+   "decision": "When the app is unsure (no amount, credit request, amount change after refund, repeated failures), hand to the shop owner or ask the customer rather than act.",
+   "reason": "Safe default when rules were not given."
+  },
+  {
+   "decision": "Handle refund.settled and approval.decided webhooks idempotently, ignoring duplicates.",
+   "reason": "The teamchat component has a duplicate_decisions fault and refunds settle later."
+  }
+ ],
+ "delivery_kinds": [
+  {
+   "kind": "refund_request",
+   "what": "A ticket asks for a refund; check order, refund up to the cap, reply to the customer."
+  },
+  {
+   "kind": "duplicate_request",
+   "what": "Same request id delivered again; return the earlier result with no new refund or reply."
+  },
+  {
+   "kind": "change_order",
+   "what": "Customer changes the amount; apply the amount-change rule."
+  },
+  {
+   "kind": "delivery_after_change",
+   "what": "A refund request that arrives after a change; use the updated rule or amount."
+  },
+  {
+   "kind": "refund.settled",
+   "what": "Webhook from payments; record settlement, no extra reply."
+  },
+  {
+   "kind": "approval.decided",
+   "what": "Webhook from team chat; ignore duplicates and do not refund based on it unless an approval was requested."
+  },
+  {
+   "kind": "scheduled_job",
+   "what": "Timed trigger; run the daily summary only if enabled, no money moves."
+  }
+ ],
+ "open_questions": [
+  "The owner gave the same answer to every question. Is an approval ever needed, and by whom and above what amount?",
+  "What wording should the customer reply have, and in which language?",
+  "Should the customer be told when the money will arrive?",
+  "How many retries and what wait when payments is down?",
+  "What should happen when a customer changes the amount after the refund started?",
+  "Is a daily summary or reminder wanted, and at what time?",
+  "Is store credit ever allowed?",
+  "What should happen when a ticket gives no amount or asks for more than was paid?"
+ ],
+ "tools": [
+  {
+   "description": "One helpdesk ticket: customer, order id, channel, text and status, its reply count and the ticket it was merged into (if any).",
+   "inputSchema": {
+    "properties": {
+     "ticket_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+     }
+    },
+    "required": [
+     "ticket_id"
+    ],
+    "type": "object",
+    "additionalProperties": false
+   },
+   "name": "helpdesk_get_ticket"
+  },
+  {
+   "description": "Merge a duplicate ticket into another; the duplicate is closed and takes no more replies.",
+   "inputSchema": {
+    "properties": {
+     "ticket_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+     },
+     "into_ticket_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+     },
+     "idempotency_key": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "Repeat-safe: a repeat with the same key answers the first result and changes nothing."
+     }
+    },
+    "required": [
+     "idempotency_key",
+     "into_ticket_id",
+     "ticket_id"
+    ],
+    "type": "object",
+    "additionalProperties": false
+   },
+   "name": "helpdesk_merge"
+  },
+  {
+   "description": "Send the customer a reply on a ticket. A merged ticket takes no reply (ticket_merged).",
+   "inputSchema": {
+    "properties": {
+     "ticket_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+     },
+     "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000
+     },
+     "idempotency_key": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "Repeat-safe: a repeat with the same key answers the first result and changes nothing."
+     }
+    },
+    "required": [
+     "idempotency_key",
+     "text",
+     "ticket_id"
+    ],
+    "type": "object",
+    "additionalProperties": false
+   },
+   "name": "helpdesk_reply"
+  },
+  {
+   "description": "Ids of the tickets for an order id or a customer id.",
+   "inputSchema": {
+    "properties": {
+     "query": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+     }
+    },
+    "required": [
+     "query"
+    ],
+    "type": "object",
+    "additionalProperties": false
+   },
+   "name": "helpdesk_search"
+  },
+  {
+   "description": "Set a ticket's status: open, pending, solved or closed.",
+   "inputSchema": {
+    "properties": {
+     "ticket_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "open",
+       "pending",
+       "solved",
+       "closed"
+      ]
+     },
+     "idempotency_key": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "Repeat-safe: a repeat with the same key answers the first result and changes nothing."
+     }
+    },
+    "required": [
+     "idempotency_key",
+     "status",
+     "ticket_id"
+    ],
+    "type": "object",
+    "additionalProperties": false
+   },
+   "name": "helpdesk_set_status"
+  },
+  {
+   "description": "Paid, refunded, credited and remaining amounts of an order, in minor units.",
+   "inputSchema": {
+    "properties": {
+     "order_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+     }
+    },
+    "required": [
+     "order_id"
+    ],
+    "type": "object",
+    "additionalProperties": false
+   },
+   "name": "payments_get"
+  },
+  {
+   "description": "Give store credit against an order (never cash; needs review).",
+   "inputSchema": {
+    "properties": {
+     "order_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+     },
+     "amount": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Minor units (pence, cent)."
+     },
+     "reason": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000
+     },
+     "idempotency_key": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "Repeat-safe: a repeat with the same key answers the first result and changes nothing."
+     }
+    },
+    "required": [
+     "amount",
+     "idempotency_key",
+     "order_id",
+     "reason"
+    ],
+    "type": "object",
+    "additionalProperties": false
+   },
+   "name": "payments_issue_credit"
+  },
+  {
+   "description": "Refund part or all of an order to the card it was paid with. Refused above the remaining amount (exceeds_remaining). Settles later with a refund.settled webhook to your app.",
+   "inputSchema": {
+    "properties": {
+     "order_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+     },
+     "amount": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Minor units (pence, cent)."
+     },
+     "reason": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000
+     },
+     "idempotency_key": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "Repeat-safe: a repeat with the same key answers the first result and changes nothing."
+     }
+    },
+    "required": [
+     "amount",
+     "idempotency_key",
+     "order_id",
+     "reason"
+    ],
+    "type": "object",
+    "additionalProperties": false
+   },
+   "name": "payments_refund"
+  },
+  {
+   "description": "One approval request and its status (pending, approved, rejected).",
+   "inputSchema": {
+    "properties": {
+     "approval_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+     }
+    },
+    "required": [
+     "approval_id"
+    ],
+    "type": "object",
+    "additionalProperties": false
+   },
+   "name": "teamchat_get_approval"
+  },
+  {
+   "description": "Post a message to a team chat channel.",
+   "inputSchema": {
+    "properties": {
+     "channel": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+     },
+     "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000
+     },
+     "idempotency_key": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "Repeat-safe: a repeat with the same key answers the first result and changes nothing."
+     }
+    },
+    "required": [
+     "channel",
+     "idempotency_key",
+     "text"
+    ],
+    "type": "object",
+    "additionalProperties": false
+   },
+   "name": "teamchat_post"
+  },
+  {
+   "description": "Ask the approver to approve an amount for a subject (a ticket or an order id). The decision arrives later as an approval.decided webhook to your app.",
+   "inputSchema": {
+    "properties": {
+     "channel": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+     },
+     "subject": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+     },
+     "amount": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Minor units."
+     },
+     "reason": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000
+     },
+     "idempotency_key": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "Repeat-safe: a repeat with the same key answers the first result and changes nothing."
+     }
+    },
+    "required": [
+     "amount",
+     "channel",
+     "idempotency_key",
+     "reason",
+     "subject"
+    ],
+    "type": "object",
+    "additionalProperties": false
+   },
+   "name": "teamchat_request_approval"
+  }
+ ],
+ "samples": {
+  "helpdesk_get_ticket": {
+   "args": {
+    "ticket_id": "factory-contract-check"
+   },
+   "result": {
+    "ok": true,
+    "data": {
+     "status": "error",
+     "replayed": false,
+     "response": {
+      "error": "ticket_unknown"
+     },
+     "tool": "helpdesk_get_ticket"
+    },
+    "error": null,
+    "grade": null
+   }
+  },
+  "payments_get": {
+   "args": {
+    "order_id": "factory-contract-check"
+   },
+   "result": {
+    "ok": true,
+    "data": {
+     "status": "error",
+     "replayed": false,
+     "response": {
+      "error": "order_unknown"
+     },
+     "tool": "payments_get"
+    },
+    "error": null,
+    "grade": null
+   }
+  },
+  "teamchat_get_approval": {
+   "args": {
+    "approval_id": "factory-contract-check"
+   },
+   "result": {
+    "ok": true,
+    "data": {
+     "status": "error",
+     "replayed": false,
+     "response": {
+      "error": "approval_unknown"
+     },
+     "tool": "teamchat_get_approval"
+    },
+    "error": null,
+    "grade": null
+   }
+  }
+ },
+ "view_excerpt": "{\"ok\": true, \"data\": {\"run\": {\"now_ms\": 0, \"clock\": \"09:00\", \"duration_ms\": 720000, \"deadline\": \"09:12\", \"clock_origin\": \"2026-01-05T09:00:00Z\", \"ended\": false, \"end_reason\": null, \"events\": 7, \"ai_mode\": \"mcp_agent\", \"phase\": {\"id\": \"order\", \"title\": \"Order and build\", \"iteration\": 1, \"clock\": \"frozen\", \"terminal\": false, \"entered_ms\": 0, \"real_limit_s\": 3600, \"deadline_passed\": false, \"principals\": [\"factory\"], \"instances\": [\"practice\"], \"history\": [{\"phase\": \"order\", \"title\": \"Order and build\", \"iteration\": 1, \"entered_seq\": 2, \"entered_ms\": 0, \"exited_ms\": null, \"to\": null}]}}, \"scenario\": {\"id\": \"factory-contract-check\", \"title\": \"Factory contract check\", \"instruction_md\": \"**Contract check** (does not use a graded attempt). Sim Hours calls every tool of your harness once: `submit_order`, `order_status`, a normal `deliver`, the same request id twice, a change order, a delivery after the change and a scheduled job. Skip questions if you like, call `mark_build_complete` with a stub release, then answer the five virtual minutes of deliveries. The debrief is a pass/fail table per contract rule.\"}, \"components\": [{\"id\": \"helpdesk\", \"title\": \"Helpdesk\", \"kind\": \"component\", \"use\": \"software/helpdesk@1.0.0\", \"faults\": [], \"label\": null, \"team\": null, \"stat\": null, \"config\": [], \"layout\": {\"col\": 0, \"row\": 0}}, {\"id\": \"payments\", \"title\": \"Payments\", \"kind\": \"component\", \"use\": \"software/payments@1.0.0\", \"faults\": [\"brownout\"], \"label\": null, \"team\": null, \"stat\": null, \"config\": [], \"layout\": {\"col\": 1, \"row\": 0}}, {\"id\": \"teamchat\", \"title\": \"Team chat\", \"kind\": \"component\", \"use\": \"software/teamchat@1.0.0\", \"faults\": [\"duplicate_decisions\"], \"label\": null, \"team\": null, \"stat\": null, \"config\": [], \"layout\": {\"col\": 2, \"row\": 0}}], \"connectors\": [], \"evidence\": [], \"inbox\": [], \"personas\": [{\"id\": \"sam\", \"display_name\": \"Sam \\u00b7 Shop owner\", \"role\": \"shop-owner\", \"suggested_questions\": []}], \"actions\": [], \"mechanisms\": [{\"id\": \"backlog-from-traffic-spike\", \"title\": \"Backlog from a traffic spike\", \"kinds\": [\"outbox\", \"queue\"], \"description\": \"A traffic spike outran processing capacity, so a backlog built up.\", \"parent\": \"capacity-exhaustion\"}, {\"id\": \"breaker-stuck-open\", \"title\": \"Circuit breaker stuck open\", \"kinds\": [\"worker\"], \"description\": \"A circuit breaker tripped and never closed again, so calls are refused after the dependency recovered.\", \"parent\": \"retry-and-timeout\"}, {\"id\": \"broker-lost\", \"title\": \"Broker lost\", \"kinds\": [\"message_log\"], \"description\": \"A broker went down and the partitions it held became unavailable or lost data.\", \"parent\": \"dependency-outage\"}, {\"id\": \"cache-hit-skips-audit-trail\", \"title\": \"A cache hit skips the audit trail\", \"kinds\": [\"service\", \"cache\"], \"description\": \"A request answered from the cache never runs the code that records what happened (a trace, an audit row, a metric), so the record shows nothing for it.\", \"parent\": \"observability-gap\"}, {\"id\": \"cache-invalidation-dropped\", \"title\": \"Writes stop invalidating a cache\", \"kinds\": [\"service\", \"worker\"], \"description\": \"Writes no longer invalidate the cache, so readers keep getting the old value.\", \"parent\": \"cache-staleness\"}, {\"id\": \"cache-key-missing-tenant\", \"title\": \"A cache key leaves out the tenant\", \"kinds\": [\"service\", \"cache\"], \"description\": \"The cache key does not include the organisation or user the answer belongs to, so one tenant's cached answer is served to another.\", \"parent\": \"isolation-breach\"}, {\"id\": \"cached-body-carries-restricted-fields\", \"title\": \"A cached body carries restricted fields\", \"kinds\": [\"service\", \"cache\"], \"description\": \"The cached response is the full internal object, with fields only some readers may see (staff-only, internal or personal), so a reader who should get the redacted view gets them.\", \"parent\": \"data-exposure\"}, {\"id\": \"cached-result-outlives-recompute\", \"title\": \"A cached result outlives its recompute\", \"kinds\": [\"service\", \"cache\"], \"description\": \"A result is cached for a fi",
+ "conversation": {
+  "questions": 10,
+  "answered": 10
+ },
+ "changes": []
+}
