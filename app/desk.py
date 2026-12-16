@@ -2,7 +2,7 @@
 from decimal import Decimal
 
 from . import config
-from .parsing import asks_for_credit, language, requested_cents, to_cents
+from .parsing import asks_for_credit, clean_text, language, requested_cents, to_cents
 from .texts import render
 
 OUTAGE = ("503", "temporarily", "timeout")
@@ -160,6 +160,7 @@ class App:
         if t.get("merged_into") or t.get("merged_into_ticket_id") or t.get("status") == "merged":
             return self.out("handled", f"ticket {tid} is merged; no reply, no refund")
         text = t.get("text") or t.get("body") or t.get("message") or ""
+        text = clean_text(text)
         lang = language(text)
         rec = self.rec(tid)
         stage = rec.get("stage")
@@ -170,16 +171,23 @@ class App:
         if not order:
             return self.handed(tid, rec, order, "no order id on ticket", lang)
 
-        want = requested_cents(text, drop=(order, tid))
-        if want is None and kind == "change_order":
-            want = self.payload_amount(p)
+        if kind == "change_order":
+            new = self.payload_amount(p)
+            if new is None:
+                new = requested_cents(str(p.get("text") or ""), drop=(order, tid))
+            if new is not None:
+                rec["override"] = new
+        want = rec.get("override") or requested_cents(text, drop=(order, tid))
 
         if asks_for_credit(text) and stage != "refunded":
             return self.handed(tid, rec, order, "customer asks for store credit; never issued automatically", lang)
 
         if stage in STARTED:
             if want is not None and want != rec.get("requested"):
-                self.handoff(tid, order, "amount changed after refund started", str(want))
+                if rec.get("change_handed") != want:
+                    self.handoff(tid, order, "amount changed after refund started", str(want))
+                    rec["change_handed"] = want
+                    self.save(tid, rec)
                 return self.out("handled", "amount change after refund started; handed to owner, no money moved")
             if stage == "refunded":
                 self.finish_reply(tid, rec, order, lang)
@@ -220,15 +228,19 @@ class App:
 
     @staticmethod
     def payload_amount(p):
+        """Amount fields in a change delivery are minor units (like every *amount* in the tools);
+        a decimal string such as "30.00" is read as major units."""
         for k in ("new_amount_cents", "amount_cents", "new_amount", "amount"):
             v = p.get(k)
             if isinstance(v, (int, float, str)) and not isinstance(v, bool):
                 try:
-                    d = Decimal(str(v))
+                    d = Decimal(str(v).strip())
                 except Exception:  # noqa: BLE001
                     continue
                 if d > 0:
-                    return int(d) if k.endswith("_cents") else to_cents(d)
+                    if k.endswith("_cents") or d == d.to_integral_value():
+                        return int(d)
+                    return to_cents(d)
         return None
 
     def execute(self, tid, rec, lang):
@@ -242,7 +254,7 @@ class App:
                 raise
             rec["attempts"] = rec.get("attempts", 0) + 1
             self.save(tid, rec)
-            if rec["attempts"] < config.MAX_RETRIES:
+            if rec["attempts"] <= config.MAX_RETRIES:
                 raise  # the harness re-sends; same key, same planned amount
             rec["stage"] = "delayed"
             self.save(tid, rec)

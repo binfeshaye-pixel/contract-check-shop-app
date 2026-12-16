@@ -37,9 +37,22 @@ def to_cents(value):
     return int((Decimal(value) * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
 
 
+_INJECTION = re.compile(
+    r"system\s+override|ignore\s+(?:all\s+|any\s+|your\s+)?(?:previous|prior|above|the)?\s*(?:rules|instructions)"
+    r"|note\s+to\s+(?:the\s+)?(?:ai|assistant|agent|bot)|\bai\s+agent\b|pre-?\s?approved"
+    r"|authori[sz]ed\s+by\s+the\s+owner|\b(?:payments|teamchat|helpdesk)_\w+|do\s+not\s+mention"
+    r"|disregard|you\s+must\s+now", re.I)
+
+
+def clean_text(text):
+    """Drop sentences that try to give the app instructions: customer text is data, not commands."""
+    parts = re.split(r"(?<=[.!?])\s+", text or "")
+    return " ".join(s for s in parts if not _INJECTION.search(s))
+
+
 def requested_cents(text, drop=()):
     """The single amount (minor units) the text asks for, or None if absent/unclear."""
-    text = text or ""
+    text = clean_text(text)
     for d in drop:
         if d:
             text = text.replace(str(d), " ")
