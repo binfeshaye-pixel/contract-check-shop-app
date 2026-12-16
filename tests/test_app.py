@@ -225,6 +225,21 @@ class Requirements(Base):
         self.refund()  # still down: no second delay notice
         self.assertEqual(len(self.world.w("helpdesk_reply")), 1)
 
+    def test_req09_resend_after_delay_repeats_nothing(self):
+        self.world.add("t1", "o1", "refund $20.00")
+        self.world.outage = 4
+        for _ in range(3):
+            with self.assertRaises(RuntimeError):
+                self.refund()
+        self.refund()
+        before = len(self.world.calls)
+        writes = len(self.world.writes)
+        r = self.refund()  # new request id, payments is back up
+        self.assertEqual(r["status"], "handled")
+        self.assertEqual(self.world.orders["o1"]["refunded"], 0)
+        self.assertEqual(len(self.world.writes), writes)
+        self.assertFalse([t for t, _ in self.world.calls[before:] if t == "payments_refund"])
+
     def test_req09_retry_succeeds_with_same_key(self):
         self.world.add("t1", "o1", "refund $10.00")
         self.world.outage = 1

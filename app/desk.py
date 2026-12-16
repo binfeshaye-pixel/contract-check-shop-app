@@ -189,6 +189,9 @@ class App:
                     rec["change_handed"] = want
                     self.save(tid, rec)
                 return self.out("handled", "amount change after refund started; handed to owner, no money moved")
+            if stage == "delayed":
+                # retries are exhausted and the owner has the case: never try again on a re-send
+                return self.out("handled", f"ticket {tid} refund delayed; with the shop owner, no new attempt")
             if stage == "refunded":
                 self.finish_reply(tid, rec, order, lang)
                 return self.out("handled", f"ticket {tid} already refunded {money(rec['refunded'])}")
