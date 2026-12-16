@@ -4,7 +4,7 @@ T = {
     "en": {
         "refunded": "Hello, we have refunded {amount} for order {order}. It goes back to the card you paid with and may take a while to show on your statement. Thank you for your patience.",
         "changed_up": "Hello, we updated your request for order {order}. We refunded a further {extra}, so the total refunded is now {amount}. It goes back to the card you paid with and may take a while to show.",
-        "changed_down": "Hello, for order {order} we have already refunded {amount}, which is at least the new amount you asked for. Refunds already made are not taken back, so nothing changes.",
+        "changed_down": "Hello, for order {order} we have already refunded {amount}, which covers the new amount you asked for ({new}). Refunds already made are not taken back, so nothing changes.",
         "delayed": "Hello, your refund for order {order} is delayed. We have passed it on and it will be handled. Thank you for your patience.",
         "handoff": "Hello, a person will look at your request for order {order} and get back to you.",
     },

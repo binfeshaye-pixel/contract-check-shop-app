@@ -493,5 +493,79 @@ class Robustness(Base):
         self.no_money_moved()
 
 
+class IssueEight(Base):
+    def test_refused_refund_post_has_asked_and_remaining(self):
+        self.world.add("t1", "o1", "refund $20.00")
+        orig = self.world.call
+
+        def refuse(tool, args):                      # payments says exceeds_remaining despite the records
+            if tool == "payments_refund":
+                self.world.calls.append((tool, args))
+                return env({"error": "exceeds_remaining"}, tool, True)
+            return orig(tool, args)
+        self.world.call = refuse
+        self.assertEqual(self.refund()["status"], "handled")
+        posts = self.owner_posts()
+        self.assertEqual(len(posts), 1)
+        for needle in ("t1", "o1", "20.00", "50.00"):
+            self.assertIn(needle, posts[0]["text"])
+        self.assertEqual(len(self.world.w("helpdesk_reply")), 1)
+        self.assertEqual([a for a in self.world.w("teamchat_post") if a["channel"] == "#approvals"], [])
+
+    def test_change_over_paid_post_has_asked_and_remaining(self):
+        self.world.add("t1", "o1", "refund $20.00")
+        self.refund(rid="a")
+        self.refund(rid="b", order_id="o1", amount=5001, request_id="b")
+        posts = self.owner_posts()
+        self.assertEqual(len(posts), 1)
+        for needle in ("t1", "o1", "50.01", "30.00"):
+            self.assertIn(needle, posts[0]["text"])
+        self.assertEqual(len(self.world.w("payments_refund")), 1)
+
+    def test_second_ticket_same_ask_returns_first_result(self):
+        self.world.add("t1", "o1", "refund $20.00")
+        self.world.add("t2", "o1", "refund $20.00")
+        first = self.refund("t1")
+        second = self.refund("t2")
+        self.assertEqual(first, second)
+        self.assertEqual(len(self.world.w("payments_refund")), 1)
+        self.assertEqual(len(self.world.w("helpdesk_reply")), 1)
+
+    def test_settled_solves_ticket_without_reply(self):
+        self.world.add("t1", "o1", "refund $20.00")
+        self.refund()
+        self.send("refund.settled", {"refund_id": "RF1", "order_id": "o1", "amount": 2000})
+        self.send("refund.settled", {"refund_id": "RF1", "order_id": "o1", "amount": 2000})
+        st = self.world.w("helpdesk_set_status")
+        self.assertEqual([(a["ticket_id"], a["status"]) for a in st], [("t1", "solved")])
+        self.assertEqual(len(self.world.w("helpdesk_reply")), 1)
+
+    def test_decrease_reply_mentions_new_amount_and_changes_nothing(self):
+        self.world.add("t1", "o1", "refund $20.00")
+        self.refund(rid="a")
+        self.refund(rid="b", order_id="o1", amount=1500, request_id="b")
+        self.assertEqual(len(self.world.w("payments_refund")), 1)
+        replies = self.world.w("helpdesk_reply")
+        self.assertEqual(len(replies), 2)
+        self.assertIn("15.00", replies[1]["text"])
+
+    def test_report_posts_on_every_day_it_has_news_not_once_per_store(self):
+        self.world.add("t1", "o1", "refund $20.00")
+        self.world.order("o2", 5000)
+        self.world.add("t2", "o2", "refund $20.00")
+        self.refund("t1", now="2026-12-14T08:00:00Z")
+        self.refund("t2", now="2026-12-14T08:00:00Z")
+        self.send("schedule.unsettled_refunds", {}, now="2026-12-15T09:00:00Z")
+        self.send("refund.settled", {"refund_id": "x", "order_id": "o1", "amount": 2000})
+        self.send("schedule.unsettled_refunds", {}, now="2026-12-15T09:00:00Z")
+        reports = [a for a in self.owner_posts() if "not settled" in a["text"]]
+        self.assertEqual(len(reports), 2)
+        self.assertIn("t1", reports[0]["text"])
+        self.assertNotIn("t1", reports[1]["text"])
+        self.send("schedule.unsettled_refunds", {}, now="2026-12-15T09:00:00Z")   # same list again
+        self.assertEqual(len([a for a in self.owner_posts() if "not settled" in a["text"]]), 2)
+        self.assertEqual(len(self.world.w("helpdesk_reply")), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

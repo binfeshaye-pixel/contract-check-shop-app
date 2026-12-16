@@ -139,12 +139,17 @@ class App:
         amount = _int(amount) if isinstance(amount, (int, str)) and not isinstance(amount, bool) else None
         mine = [r for r in (self.store.get("refund", k) for k in self.store.get("index", "refunds", []))
                 if r and r["order"] == order]
+        if not mine and tid:
+            mine = [r for r in (self.store.get("refund", k) for k in self.store.get("index", "refunds", []))
+                    if r and r["ticket"] == tid]
         if not mine:
             return self.out("handled", "settlement for an order with no refund of ours; nothing to do")
         open_ = [r for r in mine if not r.get("settled")]
         if not open_:
             return self.out("handled", "settlement already recorded")
-        pick = [r for r in open_ if amount is not None and r["amount"] == amount] or open_[:1]
+        rfid = str(p.get("refund_id") or "")
+        pick = ([r for r in open_ if rfid and r.get("refund_id") == rfid]
+                or [r for r in open_ if amount is not None and r["amount"] == amount] or open_[:1])
         tickets = []
         for r in pick:
             r["settled"] = True
@@ -171,8 +176,6 @@ class App:
         if now is None:
             return self.out("handled", "nothing to do (no time given)")
         day = now.date().isoformat()
-        if self.store.get("daily", day) is not None:
-            return self.out("handled", "report already posted today; nothing to do")
         limit = now - timedelta(hours=config.UNSETTLED_AFTER_HOURS)
         late = []
         for k in self.store.get("index", "refunds", []):
@@ -181,13 +184,13 @@ class App:
             if r and not r.get("settled") and at and at <= limit:
                 late.append(r)
         if not late:
-            self.store.put("daily", day, 0)
             return self.out("handled", "nothing to do: no refunds unsettled after 24 hours")
         lines = [f"- ticket {r['ticket']}, order {r['order']}, {money(r['amount'])}, refunded {r['at']}" for r in late]
-        self.call("teamchat_post", {"channel": config.OWNER_CHANNEL, "idempotency_key": f"unsettled-report:{day}",
-                                    "text": f"Refunds not settled after {config.UNSETTLED_AFTER_HOURS}h "
+        digest = "+".join(sorted(r["key"] for r in late))
+        self.write("teamchat_post", {"channel": config.OWNER_CHANNEL,
+                                     "idempotency_key": f"unsettled-report:{day}:{digest}",
+                                     "text": f"Refunds not settled after {config.UNSETTLED_AFTER_HOURS}h "
                                             f"({day}):\n" + "\n".join(lines)})
-        self.store.put("daily", day, len(late))
         return self.out("handled", f"posted {len(late)} unsettled refunds to the owner")
 
     # ---------------------------------------------------------------- side effects
@@ -332,8 +335,9 @@ class App:
         tid, rec, order, want = ctx["tid"], ctx["rec"], ctx["order"], ctx["want"]
         asks = self.store.get("order", order, None) or {}
         if asks.get(str(want)) not in (None, tid):          # REQ-06: same ask already refunded on another ticket
-            return self.out("handled", f"order {order} already refunded for this ask (ticket {asks[str(want)]}); "
-                                       "no second refund")
+            first = self.store.get("ask_result", f"{order}:{want}")
+            return first or self.out("handled", f"order {order} already refunded for this ask (ticket "
+                                                f"{asks[str(want)]}); no second refund")
         o = self.read_order(order)
         if o is None:
             return self.handed(ctx, "order not found in payments")
@@ -355,7 +359,8 @@ class App:
         done = rec["refunded"]
         if new <= done:                                     # never claw back
             if rec.get("change_told") != new:
-                self.reply(ctx["target"], tid, render(ctx["lang"], "changed_down", order=order, amount=money(done)),
+                self.reply(ctx["target"], tid, render(ctx["lang"], "changed_down", order=order, amount=money(done),
+                                                              new=money(new)),
                            f"change:{new}")
                 rec["change_told"] = new
                 self.save(tid, rec)
@@ -364,8 +369,9 @@ class App:
         o = self.read_order(order)
         extra = new - done
         if o is None or new > o["paid"] or extra > o["remaining"]:
-            return self.handed(ctx, f"amount changed to {money(new)} after a refund of {money(done)}; "
-                                    "cannot be handled automatically", "chg")
+            rem = money(o["remaining"]) if o else "unknown"
+            return self.handed(ctx, f"asked {money(new)} (changed after a refund of {money(done)}), remaining "
+                                    f"{rem}; cannot be handled automatically, no refund made", "chg")
         rec.update(stage="planned", attempts=0, handed_want=None,
                    pending={"amount": extra, "total": new, "baseline": o["refunded"], "kind": "change"})
         self.save(tid, rec)
@@ -381,7 +387,7 @@ class App:
             went_through = bool(o and o["refunded"] >= pend["baseline"] + amount)
         if not went_through:
             try:
-                _, err = self.call("payments_refund", {
+                resp, err = self.call("payments_refund", {
                     "order_id": order, "amount": amount, "reason": f"Refund for ticket {tid}",
                     "idempotency_key": f"refund:{order}:{tid}:{total}" + (f":{ctx['prid']}" if ctx["prid"] else "")})
             except Exception as e:  # noqa: BLE001
@@ -393,7 +399,17 @@ class App:
                     raise                       # the harness re-sends the same delivery later; same key
                 return self.give_up(ctx, pend)
             if err:
-                return self.handed(ctx, f"payments refused the refund ({err[:60]})", "refused")
+                try:
+                    o = self.read_order(order)
+                except Exception as e:  # noqa: BLE001
+                    if not is_outage(e):
+                        raise
+                    o = None
+                rem = money(o["remaining"]) if o else "unknown"
+                return self.handed(ctx, f"asked {money(total)}, remaining {rem}; payments refused the refund "
+                                        f"({err[:60]}); no refund made", "refused")
+            if isinstance(resp, dict) and resp.get("refund_id"):
+                ctx["refund_id"] = str(resp["refund_id"])
         rec.update(stage="refunded", refunded=total, requested=total, notify=pend["kind"], pending=None)
         if rec.get("announce"):                 # REQ-13: rule stored with the record when it was opened
             rec["announce_due"] = {"amount": amount, "total": total}
@@ -401,11 +417,14 @@ class App:
         self.save(tid, rec)
         rk = f"{order}:{tid}:{total}"
         if self.store.put_if_absent("refund", rk, {"key": rk, "order": order, "ticket": tid, "amount": amount,
-                                                   "at": ctx["now"], "settled": False})[0]:
+                                                   "at": ctx["now"], "settled": False,
+                                                   "refund_id": ctx.get("refund_id")})[0]:
             self.store.put("index", "refunds", self.store.get("index", "refunds", []) + [rk])
         self.finish(ctx, amount)
-        return self.out("handled", f"refunded {money(amount)} on order {order} (total {money(total)}) "
-                                   "and told the customer")
+        res = self.out("handled", f"refunded {money(amount)} on order {order} (total {money(total)}) "
+                                  "and told the customer")
+        self.store.put("ask_result", f"{order}:{pend['total']}", res)
+        return res
 
     def give_up(self, ctx, pend):
         """REQ-09: retries used up. No refund; tell the customer and the owner."""
