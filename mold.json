@@ -1,10 +1,10 @@
 {
- "product_id": "contract-check-shop-app-e2ebf1e390",
+ "product_id": "contract-check-shop-app-2bf9543833",
  "client": "Contract check shop",
  "request": "Build an app that refunds what each ticket asks for and tells the customer.",
- "app_kind": "ticket-refund-desk",
+ "app_kind": "refund-desk",
  "created_from_order": "check-order-1",
- "run_id": "01a27eea-49fc-769f-b706-9f11c0e2ebf1",
+ "run_id": "01a27efd-9747-707b-a38a-1585e72bf954",
  "people": [
   {
    "persona_id": "sam",
@@ -16,12 +16,12 @@
  "requirements": [
   {
    "id": "REQ-01",
-   "text": "For a ticket that asks for a refund, refund the amount the customer asks for, capped at what the customer paid. The refund goes to the card the order was paid with.",
+   "text": "For each refund ticket, refund the amount the ticket asks for, to the card the order was paid with, as long as it is no more than what the customer paid for that order.",
    "params": {
     "amount_source": "ticket_requested_amount",
-    "cap": "amount_paid",
-    "cap_unit": "minor_units",
-    "destination": "original_card"
+    "cap": "order_paid_amount",
+    "unit": "minor units",
+    "method": "card_refund"
    },
    "source": {
     "persona_id": "sam",
@@ -31,21 +31,20 @@
   },
   {
    "id": "REQ-02",
-   "text": "Never refund more than the order's remaining refundable amount (paid minus already refunded and credited). If the ticket asks for more than the cap, refund only up to the cap, and tell the customer the amount actually refunded.",
+   "text": "Never refund more than the customer paid for the order. A request above the paid amount is not refunded automatically; it goes to the shop owner (REQ-04).",
    "params": {
-    "max_refund": "min(requested, paid, remaining)",
-    "over_ask_action": "refund_capped_and_tell_customer"
+    "max_refund": "paid_amount",
+    "over_cap_action": "hand_to_owner"
    },
    "source": {
     "persona_id": "sam",
-    "question": 2
+    "question": 1
    },
-   "default": true,
-   "reason": "Owner only said 'up to what they paid'. Capping at the remaining amount is the safe reading and matches the payments refusal (exceeds_remaining). Telling the customer the capped amount is a chosen default."
+   "default": false
   },
   {
    "id": "REQ-03",
-   "text": "Approval: no approval step. Refunds within the cap are issued directly without calling teamchat_request_approval.",
+   "text": "Refunds within the paid amount are issued directly, with no approval step. The approval request tools are not used.",
    "params": {
     "approval_required": false,
     "approval_threshold": null
@@ -55,224 +54,201 @@
     "question": 1
    },
    "default": true,
-   "reason": "Owner named no approver and no threshold; the answer 'refund what they ask up to what they paid' implies no approval. Flagged as an open question because the approval tools exist."
+   "reason": "Sam's rule names no approver and no threshold, so every refund up to the paid amount is treated as allowed. This is the owner's rule read literally. It is listed as an open question."
   },
   {
    "id": "REQ-04",
-   "text": "After a refund, reply to the customer on the ticket stating the refunded amount. Plain, polite wording, in the language of the ticket.",
+   "text": "If the requested amount is more than the remaining refundable amount (paid minus already refunded) or more than the paid amount, do not refund. Post to team chat for the shop owner with ticket, order, asked and remaining amounts. Tell the customer on the ticket that a person will look at it.",
    "params": {
-    "channel": "helpdesk_reply",
-    "include": [
-     "refunded_amount",
-     "order_id"
-    ],
-    "tone": "polite_plain",
-    "language": "ticket_language"
+    "check": "payments_get before refund",
+    "remaining": "paid - refunded",
+    "action": "no refund, teamchat_post to owner, customer reply says a person will follow up"
    },
    "source": {
     "persona_id": "sam",
-    "question": 3
+    "question": 1
    },
    "default": true,
-   "reason": "Owner gave no wording or tone; 'tells the customer' only. Minimal safe content chosen. Do not promise an arrival date since it was never given."
+   "reason": "Sam did not say what to do with over-asks. Handing to a person is the safe choice, and payments refuses amounts above the remaining balance anyway (exceeds_remaining)."
   },
   {
    "id": "REQ-05",
-   "text": "Do not send a second reply when the refund settles (refund.settled webhook). Record the settlement only.",
+   "text": "Never give store credit. Refunds are only to the original card.",
    "params": {
-    "reply_on_settle": false
+    "payments_issue_credit": "never called"
    },
    "source": {
     "persona_id": "sam",
-    "question": 3
+    "question": 1
    },
    "default": true,
-   "reason": "No rule given for settlement notices; avoiding extra customer messages is the safe choice."
+   "reason": "Store credit needs review and the client never asked for it. Leaving it unused is the safe choice."
   },
   {
    "id": "REQ-06",
-   "text": "Never refund the same request twice: a repeated request id, a repeated delivery of the same ticket, or a repeated webhook must produce no second refund and no second reply. Do not reply on a merged ticket (ticket_merged).",
+   "text": "Refund each order and request only once. A repeated request id, or a second ticket for an order already refunded for the same ask, must not cause a second refund. Return the first result and send no second refund.",
    "params": {
     "idempotency_key": "request_id",
-    "duplicate_action": "return_previous_result_no_side_effects",
-    "reply_on_merged_ticket": false
+    "per_order_dedupe": true,
+    "repeat_action": "return first outcome, no new refund"
    },
    "source": {
     "persona_id": "sam",
-    "question": 4
+    "question": 1
    },
    "default": true,
-   "reason": "Owner's answer to the 'never' question did not address it. The contract check sends the same request id twice and the helpdesk can merge tickets, so idempotency is required."
+   "reason": "Duplicate delivery of the same request id is part of the contract check, and a double refund costs money."
   },
   {
    "id": "REQ-07",
-   "text": "If no amount is stated or it is unclear, do not refund. Ask the customer for the amount in a reply on the ticket and take no payment action until they answer.",
+   "text": "After a successful refund call, reply to the customer on the ticket with the refunded amount, saying that it goes back to the card it was paid with and may take a while to show. Send one reply per refund. If the ticket was merged into another, reply on the ticket it was merged into, because merged tickets take no replies.",
    "params": {
-    "missing_amount_action": "ask_customer",
-    "refund_without_amount": false
+    "send_when": "refund accepted by payments",
+    "content": [
+     "amount",
+     "refunded to original card",
+     "settlement takes time"
+    ],
+    "replies_per_refund": 1,
+    "merged_ticket": "reply on target ticket (helpdesk_get_ticket merged_into)",
+    "language": "same as ticket"
    },
    "source": {
     "persona_id": "sam",
-    "question": 5
+    "question": 1
    },
    "default": true,
-   "reason": "Owner gave only 'what the customer asks for'. Asking is safer than guessing a full refund."
+   "reason": "The request says to tell the customer but not what, how or when. A short, polite, factual reply sent once is the safe choice."
   },
   {
    "id": "REQ-08",
-   "text": "If a second ticket arrives for an order already refunded, do not refund again beyond the remaining amount. Reply that the order was already refunded and the amount. A duplicate ticket merged into another gets no reply.",
+   "text": "When a refund settles (refund.settled webhook), record it and set the ticket to solved. Do not send a second reply to the customer.",
    "params": {
-    "already_refunded_action": "reply_already_done_no_refund",
-    "limit": "remaining_amount"
+    "webhook": "refund.settled",
+    "action": "mark settled, helpdesk_set_status solved",
+    "customer_reply": false
    },
    "source": {
     "persona_id": "sam",
-    "question": 6
+    "question": 1
    },
    "default": true,
-   "reason": "No rule given. Never double refunding is the safe choice."
+   "reason": "Settlement arrives later by webhook. Closing the ticket without another message avoids message spam."
   },
   {
    "id": "REQ-09",
-   "text": "If a refund fails because payments is down or slow, retry a limited number of times, then stop and tell the customer the refund is delayed and will be handled. Never mark the ticket as refunded unless the payment is confirmed.",
+   "text": "If payments fails or times out (brownout), first check payments_get to see whether the refund already went through. If not, retry up to 3 times with growing waits (1 s, 2 s, 4 s). Use the same request id so a retry can never refund twice. If it still fails, do not refund. Tell the customer on the ticket that the refund is delayed and will be handled, and post to team chat for the owner.",
    "params": {
     "max_retries": 3,
     "backoff_seconds": [
-     5,
-     30,
-     120
+     1,
+     2,
+     4
     ],
-    "after_exhausted": "reply_delayed_and_hand_to_owner",
-    "reuse_idempotency_key": true
+    "check_before_retry": "payments_get",
+    "final_failure": "reply to customer (delayed) + teamchat_post to owner"
    },
    "source": {
     "persona_id": "sam",
-    "question": 7
+    "question": 1
    },
    "default": true,
-   "reason": "No retry rule was given and payments has a brownout fault. Numbers are chosen defaults; retries reuse the same key so a retry cannot refund twice."
+   "reason": "Payments is known to have brownouts and the client gave no retry rule. Limited retries with a double-refund check are the safe choice."
   },
   {
    "id": "REQ-10",
-   "text": "If the customer changes the amount after a refund was started or done, do not change money automatically. If nothing has been refunded yet, use the new amount (still capped). If a refund was already issued, refund no more and hand the change to the shop owner.",
+   "text": "If the customer changes the request (change order) after a refund, refund only the extra amount if the new total is still within what was paid and remaining. A lower amount than already refunded is never clawed back. In both cases tell the customer the result on the ticket. If it cannot be handled automatically, hand to the owner via team chat.",
    "params": {
-    "before_refund": "use_new_amount_capped",
-    "after_refund": "no_automatic_change_hand_to_owner"
+    "increase": "refund difference if new_total <= paid",
+    "decrease": "no action, no clawback",
+    "otherwise": "hand to owner",
+    "reply": "one reply with the new total refunded"
    },
    "source": {
     "persona_id": "sam",
-    "question": 8
+    "question": 1
    },
    "default": true,
-   "reason": "Owner gave no change rule. Not refunding twice is the safe choice."
+   "reason": "Change orders are part of the contract check and the client gave no rule. Capping at the paid amount follows Sam's one stated limit."
   },
   {
    "id": "REQ-11",
-   "text": "No scheduled job is required by the owner. Provide a scheduled job hook that does nothing financial; at most a daily summary of refunds posted to team chat, off by default.",
+   "text": "Run a scheduled job once a day at 09:00 that lists refunds still not settled after 24 hours. Post the list to team chat for the owner. It does not refund or message customers.",
    "params": {
-    "schedule_enabled": false,
-    "proposed_time": "09:00",
-    "content": "refund_count_and_total",
-    "channel": "teamchat"
+    "schedule": "daily 09:00",
+    "unsettled_after_hours": 24,
+    "action": "teamchat_post list to owner",
+    "customer_contact": false,
+    "refunds": false
    },
    "source": {
     "persona_id": "sam",
-    "question": 9
+    "question": 1
    },
    "default": true,
-   "reason": "No schedule was stated. The contract check includes a scheduled job, so the app must handle one without side effects on money."
+   "reason": "A scheduled job is part of the contract check but the client named none. A read-only report to the owner is the safe choice."
   },
   {
    "id": "REQ-12",
-   "text": "Never issue store credit. Refunds go to the card only. If a customer asks for credit, hand the ticket to the shop owner.",
+   "text": "Handle team chat decision webhooks (approval.decided) idempotently, because team chat can send duplicate decisions. A repeated decision for the same approval changes nothing and issues no further refund.",
    "params": {
-    "credit_allowed": false,
-    "credit_request_action": "hand_to_owner"
+    "webhook": "approval.decided",
+    "dedupe_key": "approval_id",
+    "repeat_action": "ignore"
    },
    "source": {
     "persona_id": "sam",
-    "question": 10
+    "question": 1
    },
    "default": true,
-   "reason": "Credit needs review and the owner did not allow it; the safe choice is no automatic credit."
-  },
-  {
-   "id": "REQ-13",
-   "text": "After every refund, also post a message about it in the #approvals channel in team chat, in addition to the reply to the customer. The post includes the refunded amount and the order id only. Post it once per refund: a repeated request, ticket delivery or webhook must not post again. This is a notification only, not an approval step, so refunds are still issued directly without waiting for a response.",
-   "params": {
-    "channel": "#approvals",
-    "trigger": "every_refund",
-    "include": [
-     "refunded_amount",
-     "order_id"
-    ],
-    "also_reply_to_customer": true,
-    "wait_for_approval": false,
-    "post_on_duplicate": false
-   },
-   "source": {
-    "change_order": "check-change-1"
-   },
-   "default": false
+   "reason": "The teamchat component has a known duplicate_decisions fault, so repeated events must not cause repeated refunds."
   }
  ],
  "decisions": [
   {
-   "decision": "Refund directly with no approval step, capped at min(requested, paid, remaining).",
-   "reason": "Owner's only stated rule is to refund what is asked up to what was paid; no approver or threshold was named."
+   "decision": "Sam's only usable answer was the rule 'refund what the customer asks for, up to what they paid'. Every other requirement is a safe default.",
+   "reason": "Answers 2 to 10 repeated that rule or gave unrelated facts (a handful of orders a day), so approvals, over-asks, wording, retries and schedule were never specified."
   },
   {
-   "decision": "Every payment action uses an idempotency key derived from the request id.",
-   "reason": "Duplicate deliveries, retries and a duplicate teamchat decision fault could otherwise cause double refunds."
+   "decision": "Hand anything unclear (over-ask, repeated payment failure, unhandled change) to the owner through team chat and tell the customer a person will follow up.",
+   "reason": "Handing to a person is the safe choice when the rule is missing."
   },
   {
-   "decision": "When the app is unsure (no amount, credit request, amount change after refund, repeated failures), hand to the shop owner or ask the customer rather than act.",
-   "reason": "Safe default when rules were not given."
-  },
-  {
-   "decision": "Handle refund.settled and approval.decided webhooks idempotently, ignoring duplicates.",
-   "reason": "The teamchat component has a duplicate_decisions fault and refunds settle later."
+   "decision": "Do not use approval requests or store credit.",
+   "reason": "Sam named no approver or threshold and never asked for store credit, which needs review."
   }
  ],
  "delivery_kinds": [
   {
-   "kind": "refund_request",
-   "what": "A ticket asks for a refund; check order, refund up to the cap, reply to the customer."
-  },
-  {
-   "kind": "duplicate_request",
-   "what": "Same request id delivered again; return the earlier result with no new refund or reply."
-  },
-  {
-   "kind": "change_order",
-   "what": "Customer changes the amount; apply the amount-change rule."
-  },
-  {
-   "kind": "delivery_after_change",
-   "what": "A refund request that arrives after a change; use the updated rule or amount."
-  },
-  {
-   "kind": "refund.settled",
-   "what": "Webhook from payments; record settlement, no extra reply."
+   "kind": "ticket.created",
+   "what": "A customer message (payload: ticket_id, and order_id when the customer gave one). Factory contract v1.",
+   "source": "contract"
   },
   {
    "kind": "approval.decided",
-   "what": "Webhook from team chat; ignore duplicates and do not refund based on it unless an approval was requested."
+   "what": "Webhook from team chat with a decision. Handle idempotently and ignore repeats."
   },
   {
-   "kind": "scheduled_job",
-   "what": "Timed trigger; run the daily summary only if enabled, no money moves."
+   "kind": "schedule.<name>",
+   "what": "A scheduled job is due. Factory contract v1.",
+   "source": "contract"
+  },
+  {
+   "kind": "refund_request",
+   "what": "A ticket asking for a refund (ticket, order id, requested amount, request id). Refund up to paid and remaining, reply to the customer once."
+  },
+  {
+   "kind": "refund.settled",
+   "what": "Webhook that the refund settled. Mark settled and solve the ticket."
   }
  ],
  "open_questions": [
-  "The owner gave the same answer to every question. Is an approval ever needed, and by whom and above what amount?",
-  "What wording should the customer reply have, and in which language?",
-  "Should the customer be told when the money will arrive?",
-  "How many retries and what wait when payments is down?",
-  "What should happen when a customer changes the amount after the refund started?",
-  "Is a daily summary or reminder wanted, and at what time?",
-  "Is store credit ever allowed?",
-  "What should happen when a ticket gives no amount or asks for more than was paid?"
+  "Sam: should any refund need approval (above what amount, and who approves), or is every refund up to the paid amount issued directly?",
+  "Sam: if a ticket asks for more than what is left to refund, should we refund the remainder and say so, refuse, or leave it for you?",
+  "Sam: what should the customer reply say (wording, tone, language), and should it be sent when we refund or when the refund settles?",
+  "Sam: if the payment service fails, how many retries and how long should we wait before telling you?",
+  "Sam: if a customer changes the amount after a refund, should we refund the difference, do nothing, or tell you?",
+  "Sam: what should the app do on a schedule, and is there anything it must never do besides refunding above the paid amount?"
  ],
  "tools": [
   {
@@ -654,21 +630,5 @@
   "questions": 10,
   "answered": 10
  },
- "changes": [
-  {
-   "order_id": "check-change-1",
-   "text": "From now on, post every refund in #approvals too.",
-   "changed": [
-    "REQ-13"
-   ],
-   "clarifications": [
-    {
-     "persona_id": "sam",
-     "question": "What should the #approvals post say? We plan to include the refunded amount and the order id. Should it also include the ticket id or the customer's name?",
-     "answer": null
-    }
-   ],
-   "at": 1797426485.554692
-  }
- ]
+ "changes": []
 }

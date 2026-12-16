@@ -2,32 +2,32 @@
 
 T = {
     "en": {
-        "refunded": "Hello, we have refunded {amount} for order {order} to the card you paid with. Thank you for your patience.",
-        "already": "Hello, order {order} has already been refunded ({amount} so far), so we cannot refund it again. Thank you for understanding.",
-        "ask": "Hello, we could not tell which amount you would like refunded for order {order}. Please reply with the exact amount.",
+        "refunded": "Hello, we have refunded {amount} for order {order}. It goes back to the card you paid with and may take a while to show on your statement. Thank you for your patience.",
+        "changed_up": "Hello, we updated your request for order {order}. We refunded a further {extra}, so the total refunded is now {amount}. It goes back to the card you paid with and may take a while to show.",
+        "changed_down": "Hello, for order {order} we have already refunded {amount}, which is at least the new amount you asked for. Refunds already made are not taken back, so nothing changes.",
         "delayed": "Hello, your refund for order {order} is delayed. We have passed it on and it will be handled. Thank you for your patience.",
-        "handoff": "Hello, we have passed your request for order {order} to the shop owner, who will get back to you.",
+        "handoff": "Hello, a person will look at your request for order {order} and get back to you.",
     },
     "de": {
-        "refunded": "Guten Tag, wir haben {amount} für Bestellung {order} auf die verwendete Karte zurückerstattet. Vielen Dank für Ihre Geduld.",
-        "already": "Guten Tag, Bestellung {order} wurde bereits erstattet ({amount}). Eine weitere Erstattung ist nicht möglich. Danke für Ihr Verständnis.",
-        "ask": "Guten Tag, wir konnten nicht erkennen, welchen Betrag Sie für Bestellung {order} erstattet haben möchten. Bitte antworten Sie mit dem genauen Betrag.",
+        "refunded": "Guten Tag, wir haben {amount} für Bestellung {order} erstattet. Der Betrag geht auf die verwendete Karte zurück und kann einige Zeit brauchen, bis er sichtbar wird. Danke für Ihre Geduld.",
+        "changed_up": "Guten Tag, wir haben Ihre Anfrage zu Bestellung {order} angepasst und weitere {extra} erstattet. Insgesamt erstattet: {amount}. Der Betrag geht auf die verwendete Karte zurück und kann etwas dauern.",
+        "changed_down": "Guten Tag, für Bestellung {order} haben wir bereits {amount} erstattet, was dem neuen Betrag entspricht oder darüber liegt. Bereits erstattete Beträge werden nicht zurückgefordert, daher ändert sich nichts.",
         "delayed": "Guten Tag, Ihre Erstattung für Bestellung {order} verzögert sich. Wir haben sie weitergegeben und kümmern uns darum. Danke für Ihre Geduld.",
-        "handoff": "Guten Tag, wir haben Ihre Anfrage zu Bestellung {order} an den Inhaber weitergeleitet. Er meldet sich bei Ihnen.",
+        "handoff": "Guten Tag, eine Mitarbeiterin oder ein Mitarbeiter prüft Ihre Anfrage zu Bestellung {order} und meldet sich bei Ihnen.",
     },
     "fr": {
-        "refunded": "Bonjour, nous avons remboursé {amount} pour la commande {order} sur la carte utilisée. Merci de votre patience.",
-        "already": "Bonjour, la commande {order} a déjà été remboursée ({amount}). Nous ne pouvons pas la rembourser à nouveau. Merci de votre compréhension.",
-        "ask": "Bonjour, nous n'avons pas pu déterminer le montant à rembourser pour la commande {order}. Merci de répondre avec le montant exact.",
+        "refunded": "Bonjour, nous avons remboursé {amount} pour la commande {order}. Le montant retourne sur la carte utilisée et peut mettre du temps à apparaître. Merci de votre patience.",
+        "changed_up": "Bonjour, nous avons mis à jour votre demande pour la commande {order} et remboursé {extra} de plus. Total remboursé : {amount}. Le montant retourne sur la carte utilisée et peut mettre du temps à apparaître.",
+        "changed_down": "Bonjour, pour la commande {order} nous avons déjà remboursé {amount}, ce qui couvre le nouveau montant. Un remboursement effectué n'est pas repris, rien ne change.",
         "delayed": "Bonjour, le remboursement de la commande {order} est retardé. Nous l'avons transmis et il sera traité. Merci de votre patience.",
-        "handoff": "Bonjour, nous avons transmis votre demande pour la commande {order} au propriétaire, qui reviendra vers vous.",
+        "handoff": "Bonjour, une personne va examiner votre demande pour la commande {order} et reviendra vers vous.",
     },
     "es": {
-        "refunded": "Hola, hemos reembolsado {amount} del pedido {order} a la tarjeta con la que pagó. Gracias por su paciencia.",
-        "already": "Hola, el pedido {order} ya fue reembolsado ({amount}), por lo que no podemos reembolsarlo de nuevo. Gracias por su comprensión.",
-        "ask": "Hola, no pudimos saber qué importe desea que le reembolsemos del pedido {order}. Por favor, responda con el importe exacto.",
+        "refunded": "Hola, hemos reembolsado {amount} del pedido {order}. Vuelve a la tarjeta con la que pagó y puede tardar en aparecer. Gracias por su paciencia.",
+        "changed_up": "Hola, hemos actualizado su solicitud del pedido {order} y reembolsado {extra} más. Total reembolsado: {amount}. Vuelve a la tarjeta con la que pagó y puede tardar en aparecer.",
+        "changed_down": "Hola, del pedido {order} ya hemos reembolsado {amount}, que cubre el nuevo importe. Los reembolsos ya hechos no se recuperan, así que nada cambia.",
         "delayed": "Hola, el reembolso del pedido {order} se ha retrasado. Lo hemos derivado y se gestionará. Gracias por su paciencia.",
-        "handoff": "Hola, hemos pasado su solicitud del pedido {order} al propietario, que se pondrá en contacto con usted.",
+        "handoff": "Hola, una persona revisará su solicitud del pedido {order} y se pondrá en contacto con usted.",
     },
 }
 
