@@ -106,6 +106,9 @@ class Base(unittest.TestCase):
     def refund(self, tid="t1", rid=None, now="2026-01-01T10:00:00+00:00", **extra):
         return self.send("refund_request", dict({"ticket_id": tid}, **extra), rid, now)
 
+    def owner_posts(self):
+        return [a for a in self.world.w("teamchat_post") if a["channel"] != "#approvals"]
+
     def no_money_moved(self):
         self.assertEqual(self.world.w("payments_refund"), [])
 
@@ -145,7 +148,7 @@ class Requirements(Base):
         r = self.refund()
         self.assertEqual(r["status"], "handled")
         self.no_money_moved()
-        post = self.world.w("teamchat_post")[0]
+        post = self.owner_posts()[0]
         for s in ("t1", "o1", "999.00", "50.00"):
             self.assertIn(s, post["text"])
 
@@ -161,7 +164,7 @@ class Requirements(Base):
         self.world.add("t1", "o1", "Refund me $30.00 please")
         self.refund()
         self.no_money_moved()
-        post = self.world.w("teamchat_post")
+        post = self.owner_posts()
         self.assertEqual(len(post), 1)
         for s in ("t1", "o1", "30.00", "20.00"):
             self.assertIn(s, post[0]["text"])
@@ -174,7 +177,7 @@ class Requirements(Base):
         self.refund()
         self.refund()
         self.refund(rid="other")
-        self.assertEqual(len(self.world.w("teamchat_post")), 1)
+        self.assertEqual(len(self.owner_posts()), 1)
         self.assertEqual(len(self.world.w("helpdesk_reply")), 1)
 
     def test_req05_credit_request_is_refunded_to_card_never_credit(self):
@@ -206,7 +209,7 @@ class Requirements(Base):
             return orig(tool, args)
         self.world.call = flaky
         self.refund(request_id="X")
-        self.assertEqual(len(self.world.w("teamchat_post")), 1)
+        self.assertEqual(len(self.owner_posts()), 1)
         self.assertEqual(len(self.world.w("helpdesk_reply")), 1)
         self.no_money_moved()
 
@@ -313,11 +316,11 @@ class Requirements(Base):
         self.assertEqual(self.world.orders["o1"]["refunded"], 0)
         self.assertEqual(len(self.world.w("helpdesk_reply")), 1)
         self.assertIn("delayed", self.world.w("helpdesk_reply")[0]["text"])
-        self.assertEqual(len(self.world.w("teamchat_post")), 1)
+        self.assertEqual(len(self.owner_posts()), 1)
         before = len(self.world.calls)
         self.refund()
         self.assertEqual(len(self.world.w("helpdesk_reply")), 1)
-        self.assertEqual(len(self.world.w("teamchat_post")), 1)
+        self.assertEqual(len(self.owner_posts()), 1)
         self.assertEqual(len(self.world.calls), before + 1)  # only the ticket read
 
     def test_req10_increase_refunds_only_the_difference(self):
@@ -356,10 +359,10 @@ class Requirements(Base):
         self.world.tickets["t1"]["text"] = "refund $80.00"
         self.send("change_order", {"ticket_id": "t1"})
         self.assertEqual(len(self.world.w("payments_refund")), 1)
-        self.assertEqual(len(self.world.w("teamchat_post")), 1)
+        self.assertEqual(len(self.owner_posts()), 1)
         self.assertEqual(len(self.world.w("helpdesk_reply")), 2)
         self.send("change_order", {"ticket_id": "t1"})
-        self.assertEqual(len(self.world.w("teamchat_post")), 1)
+        self.assertEqual(len(self.owner_posts()), 1)
 
     def test_req11_report_lists_unsettled_after_24h(self):
         self.world.add("t1", "o1", "refund $20.00")
@@ -370,12 +373,12 @@ class Requirements(Base):
         before = len(self.world.w("helpdesk_reply"))
         r = self.send("schedule.daily", now="2026-01-02T09:00:00+00:00")
         self.assertEqual(r["status"], "handled")
-        posts = self.world.w("teamchat_post")
+        posts = self.owner_posts()
         self.assertEqual(len(posts), 1)
         self.assertIn("t1", posts[0]["text"])
         self.assertNotIn("t2", posts[0]["text"])
         self.send("schedule.daily", now="2026-01-02T09:00:00+00:00")
-        self.assertEqual(len(self.world.w("teamchat_post")), 1)
+        self.assertEqual(len(self.owner_posts()), 1)
         self.assertEqual(len(self.world.w("helpdesk_reply")), before)
         self.assertEqual(len(self.world.w("payments_refund")), 2)
 
@@ -385,7 +388,7 @@ class Requirements(Base):
         self.send("refund.settled", {"order_id": "o1"})
         r = self.send("schedule.daily", now="2026-01-03T09:00:00+00:00")
         self.assertIn("nothing to do", r["summary"])
-        self.assertEqual(self.world.w("teamchat_post"), [])
+        self.assertEqual(self.owner_posts(), [])
 
     def test_req12_duplicate_decisions_change_nothing(self):
         for _ in range(2):
@@ -393,6 +396,62 @@ class Requirements(Base):
             self.assertEqual(r["status"], "handled")
         self.assertEqual(self.world.writes, [])
         self.assertNotIn("payments_refund", {c[0] for c in self.world.calls})
+
+
+class ApprovalsNotice(Base):
+    def posts(self, ch="#approvals"):
+        return [a for a in self.world.w("teamchat_post") if a["channel"] == ch]
+
+    def test_req13_every_refund_posted_in_approvals(self):
+        self.world.add("t1", "o1", "refund $20.00")
+        self.refund()
+        p = self.posts()
+        self.assertEqual(len(p), 1)
+        for w in ("t1", "o1", "20.00"):
+            self.assertIn(w, p[0]["text"])
+        self.assertEqual(len(self.world.w("helpdesk_reply")), 1)
+
+    def test_req13_change_increase_posted_once(self):
+        self.world.add("t1", "o1", "refund $20.00")
+        self.refund()
+        self.world.tickets["t1"]["text"] = "Actually refund $30.00"
+        self.send("change_order", {"ticket_id": "t1"})
+        self.send("change_order", {"ticket_id": "t1"})
+        p = self.posts()
+        self.assertEqual(len(p), 2)
+        self.assertIn("10.00", p[1]["text"])
+
+    def test_req13_resend_and_duplicate_post_once(self):
+        self.world.add("t1", "o1", "refund $20.00")
+        self.refund(rid="a")
+        self.refund(rid="a")
+        self.refund(rid="b")
+        self.assertEqual(len(self.posts()), 1)
+
+    def test_req13_no_post_without_refund(self):
+        self.world.add("t1", "o1", "refund $90.00")
+        self.refund()
+        self.assertEqual(self.posts(), [])
+        self.assertEqual(len(self.posts("shop-owner")), 1)
+
+    def test_req13_post_survives_outage_retry(self):
+        self.world.add("t1", "o1", "refund $20.00")
+        self.world.outage = 1
+        with self.assertRaises(RuntimeError):
+            self.refund(rid="a")
+        self.assertEqual(self.posts(), [])
+        self.refund(rid="a")
+        self.assertEqual(len(self.posts()), 1)
+
+    def test_req13_record_opened_before_change_keeps_old_rule(self):
+        self.world.add("t1", "o1", "refund $20.00")
+        self.store.put("ticket", "t1", {"stage": "refunded", "order_id": "o1", "requested": 2000,
+                                        "refunded": 2000, "notify": None})
+        self.world.orders["o1"]["refunded"] = 2000
+        self.world.tickets["t1"]["text"] = "Actually refund $30.00"
+        self.send("change_order", {"ticket_id": "t1"})
+        self.assertEqual(self.world.orders["o1"]["refunded"], 3000)
+        self.assertEqual(self.posts(), [])
 
 
 class Robustness(Base):
@@ -406,7 +465,7 @@ class Robustness(Base):
         r = self.refund()
         self.assertEqual(r["status"], "handled")
         self.no_money_moved()
-        self.assertEqual(len(self.world.w("teamchat_post")), 1)
+        self.assertEqual(len(self.owner_posts()), 1)
 
     def test_unknown_order_handed_not_crash(self):
         self.world.add("t1", "nope", "refund $10.00")

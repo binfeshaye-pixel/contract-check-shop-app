@@ -202,6 +202,26 @@
    },
    "default": true,
    "reason": "The teamchat component has a known duplicate_decisions fault, so repeated events must not cause repeated refunds."
+  },
+  {
+   "id": "REQ-13",
+   "text": "After every refund that payments accepts, also post it in the #approvals channel on team chat. This includes refunds for change-order increases, because the change says every refund. The post gives the ticket, the order and the refunded amount. It is a notice only. It does not need approval and does not hold up the refund. It is in addition to the existing customer replies and owner posts.",
+   "params": {
+    "channel": "#approvals",
+    "send_when": "refund accepted by payments",
+    "action": "teamchat_post",
+    "applies_to": "every refund, including change-order increases",
+    "content": [
+     "ticket",
+     "order",
+     "refunded amount"
+    ],
+    "approval_required": false
+   },
+   "source": {
+    "change_order": "check-change-1"
+   },
+   "default": false
   }
  ],
  "decisions": [
@@ -630,5 +650,21 @@
   "questions": 10,
   "answered": 10
  },
- "changes": []
+ "changes": [
+  {
+   "order_id": "check-change-1",
+   "text": "From now on, post every refund in #approvals too.",
+   "changed": [
+    "REQ-13"
+   ],
+   "clarifications": [
+    {
+     "persona_id": "sam",
+     "question": "What should the #approvals post say for each refund? For example: ticket, order, refunded amount. Should refunds from change-order increases be posted too?",
+     "answer": null
+    }
+   ],
+   "at": 1797427619.6717167
+  }
+ ]
 }

@@ -342,6 +342,8 @@ class App:
                                     f"{money(o['remaining'])}; no refund made", "over")
         asks[str(want)] = tid
         self.store.put("order", order, asks)
+        if "announce" not in rec:               # REQ-13 applies to requests opened under this version
+            rec["announce"] = config.POST_REFUNDS_TO_APPROVALS
         rec.update(stage="planned", requested=want, refunded=0, attempts=0,
                    pending={"amount": want, "total": want, "baseline": o["refunded"], "kind": "first"})
         self.save(tid, rec)
@@ -393,6 +395,8 @@ class App:
             if err:
                 return self.handed(ctx, f"payments refused the refund ({err[:60]})", "refused")
         rec.update(stage="refunded", refunded=total, requested=total, notify=pend["kind"], pending=None)
+        if rec.get("announce"):                 # REQ-13: rule stored with the record when it was opened
+            rec["announce_due"] = {"amount": amount, "total": total}
         rec.pop("attempts", None)
         self.save(tid, rec)
         rk = f"{order}:{tid}:{total}"
@@ -423,6 +427,26 @@ class App:
 
     def finish(self, ctx, amount=None):
         """One customer reply per refund; safe to run again after an interrupted delivery."""
+        tid, rec, order = ctx["tid"], ctx["rec"], ctx["order"]
+        self.both(lambda: self.notify_reply(ctx, amount), lambda: self.announce(ctx))
+
+    def announce(self, ctx):
+        """REQ-13: notice in #approvals after each accepted refund; once per refund, never blocks it."""
+        tid, rec, order = ctx["tid"], ctx["rec"], ctx["order"]
+        due = rec.get("announce_due")
+        if not due:
+            return
+        _, err = self.write("teamchat_post", {
+            "channel": config.APPROVALS_CHANNEL,
+            "text": f"Refund issued: ticket {tid}, order {order}, refunded {money(due['amount'])} "
+                    f"(total refunded on this ticket {money(due['total'])}).",
+            "idempotency_key": f"approvals-notice:{order}:{tid}:{due['total']}"})
+        if err:
+            self.log("approvals_post_failed", ticket=tid, error=err)
+        rec["announce_due"] = None
+        self.save(tid, rec)
+
+    def notify_reply(self, ctx, amount):
         tid, rec, order = ctx["tid"], ctx["rec"], ctx["order"]
         kind = rec.get("notify")
         if not kind:

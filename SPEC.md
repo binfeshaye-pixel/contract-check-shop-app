@@ -22,6 +22,7 @@ Each requirement cites where it came from. *Default* means nobody said it; the r
 - **REQ-10** If the customer changes the request (change order) after a refund, refund only the extra amount if the new total is still within what was paid and remaining. A lower amount than already refunded is never clawed back. In both cases tell the customer the result on the ticket. If it cannot be handled automatically, hand to the owner via team chat. (said by sam, answer 1) *Default - Change orders are part of the contract check and the client gave no rule. Capping at the paid amount follows Sam's one stated limit.* `params: {"increase": "refund difference if new_total <= paid", "decrease": "no action, no clawback", "otherwise": "hand to owner", "reply": "one reply with the new total refunded"}`
 - **REQ-11** Run a scheduled job once a day at 09:00 that lists refunds still not settled after 24 hours. Post the list to team chat for the owner. It does not refund or message customers. (said by sam, answer 1) *Default - A scheduled job is part of the contract check but the client named none. A read-only report to the owner is the safe choice.* `params: {"schedule": "daily 09:00", "unsettled_after_hours": 24, "action": "teamchat_post list to owner", "customer_contact": false, "refunds": false}`
 - **REQ-12** Handle team chat decision webhooks (approval.decided) idempotently, because team chat can send duplicate decisions. A repeated decision for the same approval changes nothing and issues no further refund. (said by sam, answer 1) *Default - The teamchat component has a known duplicate_decisions fault, so repeated events must not cause repeated refunds.* `params: {"webhook": "approval.decided", "dedupe_key": "approval_id", "repeat_action": "ignore"}`
+- **REQ-13** After every refund that payments accepts, also post it in the #approvals channel on team chat. This includes refunds for change-order increases, because the change says every refund. The post gives the ticket, the order and the refunded amount. It is a notice only. It does not need approval and does not hold up the refund. It is in addition to the existing customer replies and owner posts. (change order check-change-1) `params: {"channel": "#approvals", "send_when": "refund accepted by payments", "action": "teamchat_post", "applies_to": "every refund, including change-order increases", "content": ["ticket", "order", "refunded amount"], "approval_required": false}`
 
 ## Decisions
 
@@ -439,6 +440,10 @@ Ask the approver to approve an amount for a subject (a ticket or an order id). T
  }
 }
 ```
+
+## Change orders applied
+
+- check-change-1: From now on, post every refund in #approvals too.
 
 ## Still unknown (treat safely)
 

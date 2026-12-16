@@ -7,3 +7,5 @@ OWNER_CHANNEL = "shop-owner"      # REQ-04/09/10/11: where owner hand-offs and r
 CREDIT_ALLOWED = False            # REQ-05: payments_issue_credit is never called
 UNSETTLED_AFTER_HOURS = 24        # REQ-11
 MAX_MERGE_HOPS = 5                # REQ-07: follow merged_into this far
+APPROVALS_CHANNEL = "#approvals"    # REQ-13: notice of every refund (new requests only)
+POST_REFUNDS_TO_APPROVALS = True  # REQ-13: stored on each record when it is opened
