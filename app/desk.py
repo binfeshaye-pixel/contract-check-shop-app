@@ -153,7 +153,10 @@ class App:
             return {"status": "handled", "summary": f"ticket {tid} is merged; no reply"}
         oid = pick(tk, "order_id", "order") or pick(payload, "order_id", "order")
         if st is None:
-            st = {"ticket_id": tid, "order_id": oid and str(oid), "done": {}, "final": False}
+            st = {"ticket_id": tid, "order_id": oid and str(oid), "done": {}, "final": False,
+                  # REQ-13 applies to requests opened from this version on; records
+                  # opened earlier carry no flag and keep the old rule.
+                  "notify_approvals": config.NOTIFY_APPROVALS}
         if oid is None:
             return self.ask(st, tk, payload, "no order number given",
                             "we could not find your order number. Please reply with your order number "
@@ -207,9 +210,11 @@ class App:
                 text = (f"We refunded {money(amount, cur)} to your original card. "
                         "Settlement may take some time.")
             note = f"Refund issued: {money(amount, cur)} on order {oid} (ticket {tid})."
+            approvals_note = note if st.get("notify_approvals") else None
         else:
             text = ("No refund was made: this order has already been fully refunded, "
                     "so nothing remains to refund.")
+            approvals_note = None
             note = f"Order {oid} already fully refunded; ticket {tid} declined, no money moved."
         self.step(st, "reply", lambda: self.write("helpdesk_reply", {
             "ticket_id": tid, "text": text, "idempotency_key": f"reply:{tid}"}) and True)
@@ -218,6 +223,10 @@ class App:
             "idempotency_key": f"status:{tid}:{config.STATUS_AFTER_REFUND}"}) and True)
         self.step(st, "note", lambda: self.write("teamchat_post", {
             "channel": config.TEAM_CHANNEL, "text": note, "idempotency_key": f"note:{tid}"}) and True)
+        if approvals_note:  # REQ-13: notification only, no approval step
+            self.step(st, "approvals_note", lambda: self.write("teamchat_post", {
+                "channel": config.APPROVALS_CHANNEL, "text": approvals_note,
+                "idempotency_key": f"approvals:{tid}"}) and True)
         return self.finish(st, f"ticket {tid}: " + note)
 
     def finish(self, st, summary):

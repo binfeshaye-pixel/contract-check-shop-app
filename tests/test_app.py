@@ -92,6 +92,7 @@ class FakeWorld:
         return self.env({"ok": True})
 
     def teamchat_post(self, a):
+        self.posts = getattr(self, "posts", []) + [(a["channel"], a["text"])]
         return self.env({"ok": True})
 
     def n(self, tool):
@@ -123,7 +124,7 @@ class Tests(unittest.TestCase):
         self.assertIn("original card", txt)
         self.assertIn("Settlement may take some time", txt)
         self.assertEqual(self.w.tickets["t1"]["status"], "solved")
-        self.assertEqual(self.w.n("teamchat_post"), 1)
+        self.assertEqual(self.w.n("teamchat_post"), 2)  # team chat note + #approvals (REQ-13)
 
     def test_cap_at_remaining(self):  # REQ-02
         self.w.orders["o1"]["refunded"] = 3000
@@ -164,7 +165,7 @@ class Tests(unittest.TestCase):
         self.app.handle(delivery("t1", kind="ticket", rid="c"))
         self.assertEqual(self.w.n("payments_refund"), 1)
         self.assertEqual(self.w.n("helpdesk_reply"), 1)
-        self.assertEqual(self.w.n("teamchat_post"), 1)
+        self.assertEqual(self.w.n("teamchat_post"), 2)  # team chat note + #approvals (REQ-13)
         self.assertEqual(self.w.orders["o1"]["refunded"], 2000)
 
     def test_duplicate_ticket_merged(self):  # REQ-07
@@ -307,3 +308,52 @@ class Tests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ApprovalsChannelTests(unittest.TestCase):
+    setUp = Tests.setUp
+    def posts_to(self, ch):
+        return [p for p in getattr(self.w, "posts", []) if p[0] == ch]
+
+    def test_refund_posted_to_approvals_once(self):  # REQ-13, REQ-04
+        self.w.add("t1", "o1", "Please refund $20.00")
+        self.app.handle(delivery("t1"))
+        self.app.handle(delivery("t1", rid="again"))
+        self.assertEqual(len(self.posts_to("#approvals")), 1)
+        self.assertEqual(len(self.posts_to("support")), 1)
+        self.assertEqual(self.w.n("teamchat_request_approval"), 0)
+        self.assertEqual(self.w.orders["o1"]["refunded"], 2000)
+
+    def test_approvals_retry_after_outage_no_duplicate(self):  # REQ-13
+        self.w.add("t1", "o1", "Please refund $20.00")
+        orig = self.w.teamchat_post
+        def flaky(a):
+            if a["channel"] == "#approvals" and not getattr(self, "hit", False):
+                self.hit = True
+                raise RuntimeError("503 temporarily unavailable")
+            return orig(a)
+        self.w.teamchat_post = flaky
+        with self.assertRaises(RuntimeError):
+            self.app.handle(delivery("t1"))
+        self.app.handle(delivery("t1"))
+        self.assertEqual(len(self.posts_to("#approvals")), 1)
+        self.assertEqual(self.w.n("payments_refund"), 1)
+
+    def test_no_refund_no_approvals_post(self):  # REQ-13
+        self.w.add("t1", "o1", "refund please")
+        self.app.handle(delivery("t1"))
+        self.w.orders["o1"]["refunded"] = 5000
+        self.w.add("t2", "o2", "Refund $5")
+        self.w.orders["o2"] = {"paid": 1000, "refunded": 1000}
+        self.app.handle(delivery("t2"))
+        self.assertEqual(self.posts_to("#approvals"), [])
+
+    def test_record_opened_before_change_keeps_old_rule(self):  # REQ-13 cutover
+        self.w.add("t1", "o1", "Please refund $20.00")
+        self.app.handle(delivery("t1"))
+        st = self.s.get("rd_ticket", "t1")
+        del st["notify_approvals"], st["done"]["approvals_note"]
+        st["final"] = False
+        self.w.posts = []
+        self.app.handle(delivery("t1", rid="late"))
+        self.assertEqual(self.posts_to("#approvals"), [])

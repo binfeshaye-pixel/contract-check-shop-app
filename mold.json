@@ -187,6 +187,18 @@
    },
    "default": true,
    "reason": "nobody stated this; chosen by the analyst as the safe behaviour"
+  },
+  {
+   "id": "REQ-13",
+   "text": "Every refund issued is also posted to the #approvals channel, in addition to the existing team chat note. This is a notification only: it does not add an approval step, and refunds are still paid automatically.",
+   "params": {
+    "channel": "#approvals",
+    "applies_to": "every refund issued"
+   },
+   "source": {
+    "change_order": "check-change-1"
+   },
+   "default": false
   }
  ],
  "decisions": [
@@ -620,5 +632,16 @@
   "questions": 14,
   "answered": 14
  },
- "changes": []
+ "changes": [
+  {
+   "order_id": "check-change-1",
+   "text": "From now on, post every refund in #approvals too.",
+   "changed": [
+    "REQ-13"
+   ],
+   "clarifications": [],
+   "unconfirmed": [],
+   "at": 1797586094.4758542
+  }
+ ]
 }

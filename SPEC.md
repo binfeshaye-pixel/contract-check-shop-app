@@ -22,6 +22,7 @@ Each requirement cites where it came from. *Default* means nobody said it; the r
 - **REQ-10** Handle the refund.settled webhook: record settlement for the ticket's refund; do not send a second customer reply because of it. (said by sam, answer 6) *Default - nobody stated this; chosen by the analyst as the safe behaviour* `params: {"webhook": "refund.settled", "extra_reply": false}`
 - **REQ-11** Scheduled job: once a day at 09:00, list refunds issued but not settled after 5 days and tickets left pending, and post them to team chat for a person. It takes no refund action. (said by sam, answer 9) *Default - nobody stated this; chosen by the analyst as the safe behaviour* `params: {"time": "09:00", "unsettled_days": 5, "action": "post_to_team_chat"}`
 - **REQ-12** Store credit is never issued automatically; only cash refunds to the original card. (said by sam, answer 2) *Default - nobody stated this; chosen by the analyst as the safe behaviour* `params: {"issue_credit": false}`
+- **REQ-13** Every refund issued is also posted to the #approvals channel, in addition to the existing team chat note. This is a notification only: it does not add an approval step, and refunds are still paid automatically. (change order check-change-1) `params: {"channel": "#approvals", "applies_to": "every refund issued"}`
 
 ## Decisions
 
@@ -440,6 +441,10 @@ Ask the approver to approve an amount for a subject (a ticket or an order id). T
  }
 }
 ```
+
+## Change orders applied
+
+- check-change-1: From now on, post every refund in #approvals too.
 
 ## Still unknown (treat safely)
 
