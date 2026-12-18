@@ -339,6 +339,31 @@ class ApprovalsChannelTests(unittest.TestCase):
         self.assertEqual(len(self.posts_to("#approvals")), 1)
         self.assertEqual(self.w.n("payments_refund"), 1)
 
+    def test_minor_units_with_major_in_parentheses(self):  # REQ-01, 13
+        self.w.add("t1", "o1", "Please refund 3000 (30.00) on order o1, the item arrived broken.")
+        self.app.handle(delivery("t1"))
+        self.app.handle(delivery("t1", rid="again"))
+        self.assertEqual(self.w.orders["o1"]["refunded"], 3000)
+        self.assertEqual(len(self.posts_to("#approvals")), 1)
+        self.assertEqual(self.w.n("helpdesk_reply"), 1)
+
+    def test_minor_units_pair_capped_at_remaining(self):  # REQ-02
+        self.w.orders["o1"]["refunded"] = 2500
+        self.w.add("t1", "o1", "Please refund 8000 (80.00) on order o1.")
+        self.app.handle(delivery("t1"))
+        self.assertEqual(self.w.orders["o1"]["refunded"], 5000)
+
+    def test_minor_units_pair_outage_retry(self):  # REQ-08
+        self.w.fail_refund = 1
+        self.w.add("t1", "o1", "Please refund 1500 (15.00) on order o1.")
+        self.app.handle(delivery("t1"))
+        self.assertEqual(self.w.orders["o1"]["refunded"], 1500)
+
+    def test_mismatched_pair_is_unclear(self):
+        self.w.add("t1", "o1", "Please refund 3000 (20.00) on order o1.")
+        self.app.handle(delivery("t1"))
+        self.assertEqual(self.w.n("payments_refund"), 0)
+
     def test_no_refund_no_approvals_post(self):  # REQ-13
         self.w.add("t1", "o1", "refund please")
         self.app.handle(delivery("t1"))

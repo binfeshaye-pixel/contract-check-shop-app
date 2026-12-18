@@ -80,12 +80,25 @@ _PATTERNS = [
 _MINOR = re.compile(rf"{_NUM}\s*(?:cents?|pence|minor)\b", re.I)
 
 
+_PAIR = re.compile(r"(?<![\w#.,/-])(\d+)\s*\(\s*(\d+\.\d{2})\s*\)")
+
+
 def amount_from_text(text):
     """Return minor units (int) if the text names exactly one clear amount, else None."""
     if not isinstance(text, str):
         return None
+    minor_vals = set()
+
+    def _pair(m):  # "3000 (30.00)": minor units restated in major units
+        n, major = Decimal(m.group(1)), Decimal(m.group(2))
+        if n == major * config.MINOR_PER_MAJOR:
+            minor_vals.add(n)
+            return " "
+        return m.group(0)
+
+    text = _PAIR.sub(_pair, text)
     text2 = _MINOR.sub(" ", text)
-    minor_vals = {Decimal(m.group(1).replace(",", "")) for m in _MINOR.finditer(text)}
+    minor_vals |= {Decimal(m.group(1).replace(",", "")) for m in _MINOR.finditer(text)}
     major_vals = set()
     for pat in _PATTERNS:
         for m in pat.finditer(text2):
