@@ -1,4 +1,5 @@
 """The refund desk."""
+import re
 from datetime import datetime
 
 from . import config
@@ -95,8 +96,12 @@ class App:
         if tid is None and oid is not None:
             tid = self.store.get(NS_ORDER, str(oid))
         st = self.store.get(NS_TICKET, str(tid)) if tid is not None else None
+        if oid is not None:
+            self.store.put(NS_EVENT, "settled:" + str(oid), True)
         if not st:
             return {"status": "handled", "summary": "settlement for an unknown refund; nothing recorded"}
+        if oid is not None:
+            self.store.put(NS_EVENT, "settled:" + str(oid), True)
         if not st.get("settled"):
             st["settled"] = True
             self.save(st)
@@ -104,20 +109,29 @@ class App:
 
     def scheduled(self, d, payload):
         now = parse_dt(d.get("virtual_now"))
+        day = now.date().isoformat() if now else "unknown"
         lines = []
         for tid in self.store.get(NS_INDEX, "refunds", []) or []:
             st = self.store.get(NS_TICKET, tid) or {}
-            if st.get("settled"):
+            if st.get("settled") or self.store.get(NS_EVENT, "settled:" + str(st.get("order_id"))):
                 continue
             at = parse_dt(st.get("refunded_at"))
+            if at is None and now:  # issue time unknown: count from first sighting
+                st["refunded_at"] = d.get("virtual_now")
+                self.save(st)
+                continue
             if now and at and (now - at).days >= config.UNSETTLED_DAYS:
                 lines.append(f"unsettled refund: ticket {tid}, order {st.get('order_id')}, "
                              f"{money(st.get('refund', 0))}, issued {st['refunded_at']}")
         for tid in self.store.get(NS_INDEX, "pending", []) or []:
+            tk, err = self.read("helpdesk_get_ticket", {"ticket_id": tid})
+            if not err and isinstance(tk, dict) and str(tk.get("status") or "pending") != "pending":
+                self.index_del("pending", tid)
+                continue
             lines.append(f"ticket {tid} left pending, needs a person")
         if not lines:
             return {"status": "handled", "summary": "nothing to do"}
-        key = f"daily:{now.date().isoformat() if now else 'x'}:{len(lines)}"
+        key = f"daily:{day}"
         text = "Daily refund check:\n" + "\n".join(lines)
         inserted, _ = self.store.put_if_absent(NS_EVENT, key, True)
         if inserted:
@@ -148,9 +162,15 @@ class App:
         st["order_id"] = oid
 
         # REQ-07: first ticket for an order owns it
-        ins, owner = self.store.put_if_absent(NS_ORDER, oid, tid)
-        if not ins and owner != tid:
+        owner = st.get("owner") or self.store.get(NS_ORDER, oid)
+        if owner is None or owner == tid:
+            owner = self.earlier_ticket(tid, oid)
+            if owner:
+                st["owner"] = owner
+                self.save(st)
+        if owner and owner != tid:
             return self.merge(st, owner)
+        self.store.put_if_absent(NS_ORDER, oid, tid)
 
         order, oerr = self.read("payments_get", {"order_id": oid})
         remaining = remaining_of(order) if not oerr else None
@@ -255,12 +275,40 @@ class App:
         self.index_add("pending", tid)
         return self.finish(st, f"ticket {tid}: {why}; asked the customer and flagged a person")
 
+    def earlier_ticket(self, tid, oid):
+        """An earlier, unmerged ticket of the same order known to the helpdesk (REQ-07), or None."""
+        res, err = self.read("helpdesk_search", {"query": oid})
+        if err:
+            return None
+        ids = pick(res, "ticket_ids", "tickets", "results") if isinstance(res, dict) else res
+        if not isinstance(ids, list):
+            return None
+        best = None
+        for x in ids:
+            x = str(pick(x, "ticket_id", "id") if isinstance(x, dict) else x)
+            if x == tid or natural(x) >= natural(tid):
+                continue
+            other, oerr = self.read("helpdesk_get_ticket", {"ticket_id": x})
+            if oerr or not isinstance(other, dict):
+                continue
+            if str(pick(other, "order_id", "order") or "") != oid:
+                continue
+            if pick(other, "merged_into", "merged_into_ticket_id", "merged_into_id"):
+                continue
+            if best is None or natural(x) < natural(best):
+                best = x
+        return best
+
     def merge(self, st, owner):
         tid = st["ticket_id"]
         self.step(st, "merge", lambda: self.write("helpdesk_merge", {
             "ticket_id": tid, "into_ticket_id": owner,
             "idempotency_key": f"merge:{tid}:{owner}"}) and True)
         return self.finish(st, f"ticket {tid}: duplicate of {owner} for order {st['order_id']}, merged, no reply")
+
+
+def natural(s):
+    return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", s)]
 
 
 def parse_dt(s):

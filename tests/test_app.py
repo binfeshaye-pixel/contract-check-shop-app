@@ -84,6 +84,9 @@ class FakeWorld:
         self.tickets[a["ticket_id"]]["status"] = a["status"]
         return self.env({"ok": True})
 
+    def helpdesk_search(self, a):
+        return self.env({"ticket_ids": [t for t, v in self.tickets.items() if v["order_id"] == a["query"]]})
+
     def helpdesk_merge(self, a):
         self.tickets[a["ticket_id"]]["merged_into"] = a["into_ticket_id"]
         return self.env({"ok": True})
@@ -235,6 +238,46 @@ class Tests(unittest.TestCase):
         self.assertNotIn("unsettled", posts[0])
         self.assertIn("unsettled refund: ticket t1", posts[1])
         self.assertEqual(self.w.orders["o1"]["refunded"], 2000)
+
+    def test_duplicate_ticket_unknown_first_merged(self):  # REQ-07: first ticket handled elsewhere
+        self.w.orders["o1"] = {"paid": 4000, "refunded": 4000}
+        self.w.add("t1", "o1", "Please refund $40.00", status="solved")
+        self.w.add("t2", "o1", "Hello again, please refund $40.00")
+        for rid in ("a", "b"):
+            r = self.app.handle(delivery("t2", rid=rid))
+            self.assertEqual(r["status"], "handled")
+        self.assertEqual(self.w.tickets["t2"]["merged_into"], "t1")
+        self.assertEqual(self.w.n("helpdesk_merge"), 1)
+        self.assertEqual(self.w.n("helpdesk_reply"), 0)
+        self.assertEqual(self.w.n("payments_refund"), 0)
+
+    def test_merge_outage_is_retried(self):
+        self.w.add("t1", "o1", "Please refund $10.00", status="solved")
+        self.w.add("t2", "o1", "chasing $10.00")
+        orig, n = self.w.helpdesk_merge, [0]
+
+        def flaky(a):
+            n[0] += 1
+            if n[0] == 1:
+                raise RuntimeError("503 temporarily unavailable")
+            return orig(a)
+        self.w.helpdesk_merge = flaky
+        with self.assertRaises(RuntimeError):
+            self.app.handle(delivery("t2"))
+        self.app.handle(delivery("t2", rid="again"))
+        self.assertEqual(self.w.tickets["t2"]["merged_into"], "t1")
+        self.assertEqual(self.w.n("helpdesk_reply"), 0)
+
+    def test_schedule_once_per_day_and_skips_settled(self):  # REQ-11, REQ-10
+        self.w.add("t1", "o1", "refund $20.00")
+        self.app.handle(delivery("t1", now="2026-01-01T09:00:00"))
+        self.app.handle({"request_id": "w", "kind": "webhook_refund_settled", "virtual_now": None,
+                         "payload": {"event": "refund.settled", "refund_id": "r1", "order_id": "o1"}})
+        before = self.w.n("teamchat_post")
+        self.app.handle({"request_id": "s", "kind": "schedule.daily",
+                         "virtual_now": "2026-01-08T09:00:00", "payload": {}})
+        self.assertEqual(self.w.n("teamchat_post"), before)
+        self.assertEqual(self.w.n("helpdesk_reply"), 1)
 
     def test_schedule_nothing(self):
         r = self.app.handle({"request_id": "s", "kind": "schedule.x", "virtual_now": None, "payload": {}})
