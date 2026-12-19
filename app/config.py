@@ -8,9 +8,10 @@ CONFIG = {
     "scheduled_report": False,          # REQ-15: no report
     # REQ-07: retries with the same idempotency key before telling a person
     "payment_retries": 2,
-    # Team chat channel for hand-offs/approvals. SPEC.md names none ("Sam never named one"), so the
-    # app never invents one: hand-offs are recorded in the store and the customer is told.
-    "handoff_channel": None,
+    # Team chat channel for hand-offs/approvals. SPEC.md names none ("Sam never named one") but REQ-03/05
+    # require hand-offs "via team chat": the generic name below is a placeholder to replace with the
+    # client's real channel. If the world refuses it (channel_unknown) the customer is still answered.
+    "handoff_channel": "team-chat",
     "currency_symbol": "$",
     "signature": "Contract check shop",
     "reason_refund": "Customer refund request",

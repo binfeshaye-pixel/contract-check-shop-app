@@ -3,6 +3,7 @@ import re
 
 from .amounts import amounts_in, money
 from .config import CONFIG as C
+from .text import clean, third_party, wants_credit
 from .worldio import Caller, is_transient
 
 APPROVED = {"approved", "approve", "granted", "accepted", "yes"}
@@ -108,7 +109,7 @@ class Desk:
             return _res("rejected", "ticket %s: %s" % (tid, tk.error))
         if tk.get("merged_into", "merged_into_ticket_id", "merged_into_ticket", "merged"):
             return self._final(tid, st, "handled", "ticket %s is merged: no reply" % tid)
-        text = str(tk.get("text", "body", "message") or p.get("text") or p.get("message") or "")
+        text = clean(str(tk.get("text", "body", "message") or p.get("text") or p.get("message") or ""))
         oid = tk.get("order_id", "order") or p.get("order_id")
         if not oid:
             m = re.search(r"order\s*(?:id|number|no\.?|#)?\s*[:#]?\s*([A-Za-z0-9][A-Za-z0-9_-]*\d[A-Za-z0-9_-]*)",
@@ -151,21 +152,30 @@ class Desk:
         if remaining is None:
             return self._handoff(tid, st, oid, "order amounts unknown", None)
         ocust = pay.get("customer", "customer_id")
-        if ocust and cust and str(ocust) != str(cust):
-            return self._handoff(tid, st, oid, "ticket customer %s is not the order's customer" % cust, None)
         asked, hedged = amounts_in(text, oid)
+        ask_cents = next(iter(asked)) if len(asked) == 1 and not hedged else None
+        offer = min(ask_cents, remaining) if ask_cents and remaining > 0 else None
+        if ocust and cust and str(ocust) != str(cust):
+            return self._handoff(tid, st, oid, "ticket customer %s is not the order's customer" % cust, offer)
+        if third_party(text):
+            return self._handoff(tid, st, oid, "the customer writes about someone else's order", offer)
         prior = self.store.get("order", oid)
         if (prior and prior.get("ticket") != tid) or remaining <= 0:
-            same = bool(prior and len(asked) == 1 and prior.get("cents") in asked and not hedged)
-            return self._already(tid, st, oid, prior, same)
-        if len(asked) != 1 or hedged:
+            same = bool(prior and ask_cents and prior.get("cents") == ask_cents)
+            twin = prior.get("ticket") if same else None
+            if not prior:
+                twin = self._twin(tid, oid, cust, ask_cents)
+            return self._already(tid, st, oid, twin)
+        if wants_credit(text):
+            return self._handoff(tid, st, oid, "the customer asks for store credit, which needs review", None)
+        if ask_cents is None:
             return self._ask(tid, st, text, "amount",
                              "we need the exact amount you would like refunded for order %s (for example "
                              "12.50). Please reply with it." % oid)
-        cents = next(iter(asked))
+        cents = ask_cents
         if cents > remaining:
             return self._handoff(tid, st, oid, "asks %s, more than remaining %s" % (
-                money(cents), money(remaining)), min(cents, remaining), over=True)
+                money(cents), money(remaining)), remaining)
         a = self._refund(tid, st, oid, cents)
         if a is not True:
             return a
@@ -196,7 +206,7 @@ class Desk:
                 last = RuntimeError(a.error)
                 continue
             if "exceeds_remaining" in (a.error or ""):
-                return self._handoff(tid, st, oid, "refund refused: exceeds remaining", None, over=True)
+                return self._handoff(tid, st, oid, "refund refused: exceeds remaining", None)
             return self._handoff(tid, st, oid, "refund refused: %s" % a.error, None)
         # still failing: tell a person, tell the customer it is processing, keep open, let the harness retry
         self._post(st, tid, "payfail", "Refund for ticket %s / order %s could not be issued after retries; "
@@ -215,24 +225,46 @@ class Desk:
         return self._final(tid, st, "handled", "refunded %s on order %s for ticket %s" % (
             money(r["cents"], sym), r["order_id"], tid))
 
-    def _already(self, tid, st, oid, prior, same):
-        self._reply(st, tid, "already", "order %s has already been refunded, so we cannot refund it again. "
-                    "If you think this is a mistake, a person will be glad to look at it." % oid)
+    def _twin(self, tid, oid, cust, cents):
+        """The earlier ticket of the same customer asking the same thing for this order, if clearly the same."""
+        if not cents:
+            return None
+        found = self.c.call("helpdesk_search", {"query": oid})
+        ids = found.get("ticket_ids", "tickets", "ids") if found.ok else None
+        for other in (ids if isinstance(ids, list) else [])[:5]:
+            other = str(other.get("ticket_id") or other.get("id") if isinstance(other, dict) else other)
+            if other == tid:
+                continue
+            o = self.c.call("helpdesk_get_ticket", {"ticket_id": other})
+            if not o.ok or o.get("merged_into", "merged_into_ticket_id"):
+                continue
+            ocu = o.get("customer", "customer_id", "requester")
+            ooid = o.get("order_id", "order")
+            got, hedge = amounts_in(clean(str(o.get("text", "body", "message") or "")), oid)
+            if (ooid is None or str(ooid) == oid) and ocu and cust and str(ocu) == str(cust) \
+                    and got == {cents} and not hedge:
+                return other
+        return None
+
+    def _already(self, tid, st, oid, twin):
+        """Already refunded: merge a clearly identical request (no reply: merged tickets take none)."""
         merged = False
-        if same and prior and prior.get("ticket") and prior["ticket"] != tid:
+        if twin and twin != tid:
             merged = self._step(st, tid, "merge", lambda: self.c.call("helpdesk_merge", {
-                "ticket_id": tid, "into_ticket_id": prior["ticket"],
-                "idempotency_key": "merge:%s:%s" % (tid, prior["ticket"])}))
+                "ticket_id": tid, "into_ticket_id": twin,
+                "idempotency_key": "merge:%s:%s" % (tid, twin)}))
         if not merged:
+            self._reply(st, tid, "already", "order %s has already been refunded, so we cannot refund it again. "
+                        "If you think this is a mistake, a person will be glad to look at it." % oid)
             self._status(st, tid, C["status_after_refund"])
         return self._final(tid, st, "handled", "order %s already refunded; no refund for %s" % (oid, tid))
 
-    def _handoff(self, tid, st, oid, why, approval_cents, over=False):
+    def _handoff(self, tid, st, oid, why, approval_cents):
         """A person decides: post to the named channel (if any), tell the customer, keep open."""
         self._post(st, tid, "handoff", "Ticket %s (order %s) needs a person: %s." % (tid, oid, why))
         deferred = False
         ch = C["handoff_channel"]
-        if over and approval_cents and ch and not st.get("approval_id"):
+        if approval_cents and ch and not st.get("approval_id"):
             a = self.c.call("teamchat_request_approval", {
                 "channel": ch, "subject": tid, "amount": int(approval_cents),
                 "reason": "Ticket %s order %s: %s" % (tid, oid, why),
@@ -319,7 +351,7 @@ class Desk:
                 cents = min(plan["cents"], remaining)
                 if cents <= 0:
                     st["approval_done"] = True
-                    return self._already(tid, st, oid, self.store.get("order", oid), False)
+                    return self._already(tid, st, oid, None)
                 a = self._refund(tid, st, oid, cents)
                 if a is not True:
                     return a
