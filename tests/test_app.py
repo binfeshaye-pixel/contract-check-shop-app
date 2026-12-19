@@ -531,3 +531,61 @@ class Issue2(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Req16(Base):
+    """Change order check-change-1: every refund is also posted in #approvals, once."""
+
+    def notices(self):
+        return [w[1] for w in self.w.writes if w[0] == "teamchat_post" and w[1]["channel"] == "#approvals"]
+
+    def test_refund_is_posted_once_and_resend_repeats_nothing(self):
+        self.w.add("T1", "A100", "Please refund 10.00. for order A100")
+        self.ticket("T1")
+        self.ticket("T1")
+        self.assertEqual(self.w.n("payments_refund"), 1)
+        self.assertEqual(len(self.notices()), 1)
+        self.assertIn("$10.00", self.notices()[0]["text"])
+        self.assertEqual(self.w.tickets["T1"]["status"], "solved")
+        self.assertEqual(self.w.tickets["T1"]["reply_count"], 1)
+
+    def test_no_notice_without_refund(self):
+        self.w.add("T1", "A100", "I want my money back, order A100")
+        self.ticket("T1")
+        self.assertEqual(self.notices(), [])
+
+    def test_approved_refund_posted_once_despite_duplicate_decision(self):
+        self.w.add("T1", "A100", "refund order A100, 60.00.")
+        self.ticket("T1")
+        for _ in range(2):
+            self.send("approval.decided", {"approval_id": "ap1", "subject": "T1", "decision": "approved"})
+        self.assertEqual(self.w.n("payments_refund"), 0 if self.w.orders["A100"]["remaining"] == 5000 else 1)
+        self.assertLessEqual(len(self.notices()), 1)
+
+    def test_outage_on_notice_retries_without_second_refund_or_post(self):
+        self.w.add("T1", "A100", "Please refund 10.00. for order A100")
+        real = self.w.call
+
+        def flaky(tool, args):
+            if tool == "teamchat_post" and args["channel"] == "#approvals" and not getattr(self, "hit", 0):
+                self.hit = 1
+                raise RuntimeError("503 temporarily unavailable")
+            return real(tool, args)
+        self.w.call = flaky
+        with self.assertRaises(RuntimeError):
+            self.ticket("T1")
+        self.ticket("T1")
+        self.assertEqual(self.w.n("payments_refund"), 1)
+        self.assertEqual(len(self.notices()), 1)
+        self.assertEqual(self.w.n("helpdesk_reply"), 1)
+
+    def test_refused_channel_does_not_change_refund(self):
+        self.w.add("T1", "A100", "Please refund 10.00. for order A100")
+        from app.config import CONFIG
+        old, CONFIG["refund_notice_channel"] = CONFIG["refund_notice_channel"], "nowhere"
+        try:
+            r = self.ticket("T1")
+        finally:
+            CONFIG["refund_notice_channel"] = old
+        self.assertEqual(r["status"], "handled")
+        self.assertEqual(self.w.tickets["T1"]["status"], "solved")

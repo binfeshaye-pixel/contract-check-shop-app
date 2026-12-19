@@ -222,8 +222,20 @@ class Desk:
         self._reply(st, tid, "refunded", "your refund of %s for order %s has been issued to your original "
                     "card. It will reach your card once the payment settles." % (money(r["cents"], sym), r["order_id"]))
         self._status(st, tid, C["status_after_refund"])
+        self._notice(st, tid, r)
         return self._final(tid, st, "handled", "refunded %s on order %s for ticket %s" % (
             money(r["cents"], sym), r["order_id"], tid))
+
+    def _notice(self, st, tid, r):
+        """REQ-16: one notice per refund in the notice channel; it never blocks or changes the refund."""
+        ch = C["refund_notice_channel"]
+        if not ch:
+            return
+        oid = r["order_id"]
+        self._step(st, tid, "notice:" + oid, lambda: self.c.call("teamchat_post", {
+            "channel": ch, "idempotency_key": "refund-notice:%s" % oid,
+            "text": "Refund issued: %s on order %s (ticket %s, refund %s)." % (
+                money(r["cents"], C["currency_symbol"]), oid, tid, r.get("refund_id") or "n/a")}))
 
     def _twin(self, tid, oid, cust, cents):
         """The earlier ticket of the same customer asking the same thing for this order, if clearly the same."""

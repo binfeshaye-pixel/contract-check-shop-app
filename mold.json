@@ -222,6 +222,20 @@
    },
    "default": true,
    "reason": "No report was requested, and the answer given only describes volume."
+  },
+  {
+   "id": "REQ-16",
+   "text": "Post every refund that is issued in the #approvals channel via teamchat_post, in addition to the existing customer reply and ticket handling. The post is a notice only. It does not hold up or change the refund. Post once per refund, so a repeated approval decision or a retried payment must not produce a second post or a second refund.",
+   "params": {
+    "channel": "#approvals",
+    "applies_to": "every refund",
+    "post_tool": "teamchat_post",
+    "max_posts_per_refund": 1
+   },
+   "source": {
+    "change_order": "check-change-1"
+   },
+   "default": false
   }
  ],
  "decisions": [
@@ -652,5 +666,16 @@
   "questions": 30,
   "answered": 30
  },
- "changes": []
+ "changes": [
+  {
+   "order_id": "check-change-1",
+   "text": "From now on, post every refund in #approvals too.",
+   "changed": [
+    "REQ-16"
+   ],
+   "clarifications": [],
+   "unconfirmed": [],
+   "at": 1797674320.747199
+  }
+ ]
 }

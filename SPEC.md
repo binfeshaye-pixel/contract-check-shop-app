@@ -25,6 +25,7 @@ Each requirement cites where it came from. *Default* means nobody said it; the r
 - **REQ-13** After a refund is issued and the customer is replied to, set the ticket status to solved. Tickets waiting on the customer are pending. Tickets handed to a person stay open. (said by sam, answer 25) *Default - Not stated. Chosen as the usual helpdesk meaning of these statuses.* `params: {"after_refund": "solved", "waiting_customer": "pending", "handed_to_person": "open"}`
 - **REQ-14** No time window for refund requests was given, so no age limit is applied. (said by sam, answer 9) *Default - Sam's answer ('up to what they paid') sets no time limit.* `params: {"window_days": null}`
 - **REQ-15** The shop gets a handful of orders a day, so no scheduled report was asked for. Do not build one. (said by sam, answer 14) *Default - No report was requested, and the answer given only describes volume.* `params: {"scheduled_report": false, "volume": "a handful of orders per day"}`
+- **REQ-16** Post every refund that is issued in the #approvals channel via teamchat_post, in addition to the existing customer reply and ticket handling. The post is a notice only. It does not hold up or change the refund. Post once per refund, so a repeated approval decision or a retried payment must not produce a second post or a second refund. (change order check-change-1) `params: {"channel": "#approvals", "applies_to": "every refund", "post_tool": "teamchat_post", "max_posts_per_refund": 1}`
 
 ## Decisions
 
@@ -442,6 +443,10 @@ Ask the approver to approve an amount for a subject (a ticket or an order id). T
  }
 }
 ```
+
+## Change orders applied
+
+- check-change-1: From now on, post every refund in #approvals too.
 
 ## Still unknown (treat safely)
 

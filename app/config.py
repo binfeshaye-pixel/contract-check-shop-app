@@ -12,6 +12,8 @@ CONFIG = {
     # require hand-offs "via team chat": the generic name below is a placeholder to replace with the
     # client's real channel. If the world refuses it (channel_unknown) the customer is still answered.
     "handoff_channel": "team-chat",
+    # REQ-16 (change order check-change-1): every issued refund is also announced here (notice only).
+    "refund_notice_channel": "#approvals",
     "currency_symbol": "$",
     "signature": "Contract check shop",
     "reason_refund": "Customer refund request",
