@@ -377,24 +377,40 @@ class Desk:
         rid = str(rid)
         if status is None:
             return _res("handled", "refund %s settlement unclear: nothing done" % rid)
-        ins, _ = self.store.put_if_absent("settle", "%s:%s" % (rid, status), True)
-        if not ins:
-            return _res("handled", "refund %s %s already processed" % (rid, status))
         if status == "settled":
             return _res("handled", "refund %s settled" % rid)
         rec = self.store.get("refund", rid) or {}
+        oid = rec.get("order") or p.get("order_id")
         tid = rec.get("ticket") or p.get("ticket_id")
+        if not tid and oid:
+            tid = (self.store.get("order", str(oid)) or {}).get("ticket")
+        if not tid and oid:
+            tid = self._ticket_for_order(str(oid))
         if not tid:
             return _res("handled", "refund %s failed; no ticket known" % rid)
+        tid = str(tid)
         with self.store.named_lock("ticket:%s" % tid):
             st = self._state(tid)
-            self._post(st, tid, "settlefail", "Refund %s for ticket %s (order %s) failed to settle. A person "
-                       "must follow up." % (rid, tid, rec.get("order") or p.get("order_id")))
-            self._reply(st, tid, "settlefail", "the refund for your order could not be completed with your card "
-                        "issuer. A person will follow up with you shortly.")
+            # steps are keyed by refund id and marked only on success, so a retry finishes what is missing
+            self._post(st, tid, "settlefail:%s" % rid, "Refund %s for ticket %s (order %s) failed to settle. "
+                       "A person must follow up." % (rid, tid, oid))
+            self._reply(st, tid, "settlefail:%s" % rid, "the refund for your order could not be completed "
+                        "with your card issuer. A person will follow up with you shortly.")
             self._status(st, tid, "open")
+            st["steps"].pop("status:solved", None)
             self._save(tid, st)
         return _res("handled", "refund %s failed: team and customer told" % rid)
+
+    def _ticket_for_order(self, oid):
+        """The ticket about an order the store has no record of (found through the helpdesk)."""
+        found = self.c.call("helpdesk_search", {"query": oid})
+        ids = found.get("ticket_ids", "tickets", "ids") if found.ok else None
+        for other in (ids if isinstance(ids, list) else [])[:5]:
+            other = str(other.get("ticket_id") or other.get("id") if isinstance(other, dict) else other)
+            o = self.c.call("helpdesk_get_ticket", {"ticket_id": other})
+            if o.ok and str(o.get("order_id", "order") or oid) == oid:
+                return other
+        return None
 
 
 def _int(v):

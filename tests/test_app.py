@@ -11,6 +11,9 @@ from app.config import CONFIG  # noqa: E402
 from app.amounts import amounts_in  # noqa: E402
 
 
+DEFAULT_CHANNEL = CONFIG["handoff_channel"]
+
+
 class Store:
     def __init__(self):
         self.d, self.locks = {}, {}
@@ -149,6 +152,8 @@ class Refunds(Base):
         self.assertEqual(self.w.approvals, 0)
 
     def test_req03_over_remaining_hands_off(self):
+        CONFIG["handoff_channel"] = None  # no channel: hand-off is by reply only
+        self.addCleanup(CONFIG.__setitem__, "handoff_channel", DEFAULT_CHANNEL)
         self.w.add("T1", "A100", "refund $60.00")
         r = self.ticket("T1")
         self.assertEqual(self.w.n("payments_refund"), 0)
@@ -159,7 +164,7 @@ class Refunds(Base):
 
     def test_req03_channel_posts_and_approval_once(self):
         CONFIG["handoff_channel"] = "refunds"
-        self.addCleanup(CONFIG.__setitem__, "handoff_channel", None)
+        self.addCleanup(CONFIG.__setitem__, "handoff_channel", DEFAULT_CHANNEL)
         self.w.add("T1", "A100", "refund $60.00")
         r = self.ticket("T1")
         self.assertEqual(r["status"], "deferred")
@@ -174,7 +179,7 @@ class Refunds(Base):
 
     def test_req05_rejected_and_unclear_decisions_move_nothing(self):
         CONFIG["handoff_channel"] = "refunds"
-        self.addCleanup(CONFIG.__setitem__, "handoff_channel", None)
+        self.addCleanup(CONFIG.__setitem__, "handoff_channel", DEFAULT_CHANNEL)
         self.w.add("T1", "A100", "refund $60.00")
         self.ticket("T1")
         self.send("approval.decided", {"approval_id": "ap1", "status": "ok"})
@@ -253,6 +258,20 @@ class Refunds(Base):
         self.assertEqual(self.w.n("helpdesk_reply"), before + 1)
         self.assertIn("follow up", self.w.last_reply())
         self.assertEqual(self.w.tickets["T1"]["status"], "open")
+
+    def test_req08_settle_failure_unknown_refund_found_by_order(self):
+        self.w.add("T9", "A100", "refund A100, 20.00.")
+        self.w.tickets["T9"]["status"] = "solved"
+        self.w.orders["A100"]["refunded"] = 2000
+        p = {"refund_id": "R-9", "order_id": "A100", "amount": 2000, "status": "failed"}
+        r = self.send("refund.settled", p)
+        self.send("refund.settled", p)
+        self.assertEqual(r["status"], "handled")
+        self.assertEqual(self.w.n("teamchat_post"), 1)
+        self.assertEqual(self.w.n("helpdesk_reply"), 1)
+        self.assertIn("follow up", self.w.last_reply())
+        self.assertTrue(self.w.last_reply().endswith("Contract check shop"))
+        self.assertEqual(self.w.tickets["T9"]["status"], "open")
 
     def test_req09_signature_and_solved_req13(self):
         self.w.add("T1", "A100", "refund $10.00")
